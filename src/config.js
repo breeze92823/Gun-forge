@@ -1,7 +1,9 @@
 // Every tunable constant lives here; the rest of src/ holds no theme values.
 
 // --- Identity -------------------------------------------------------------
-export const GAME_SLUG = 'Gun-forge' // slug registered on bloxity.io (also the backend's LEGION_GAME_ID)
+// The matchmaker is case-sensitive: this must equal LEGION_GAME_ID exactly, or no player reaches a
+// server (everyone plays alone on the browser save).
+export const GAME_SLUG = 'gun-forge' // slug registered on bloxity.io (also the backend's LEGION_GAME_ID)
 export const GAME_TITLE = 'Gun Forge'
 
 // Forces the Bloxity SDK and avatar CDN to be treated as unavailable (see .env.example).
