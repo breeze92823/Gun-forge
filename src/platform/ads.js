@@ -23,11 +23,12 @@ export function installAds() {
   })
 }
 
+// null = a screen with no on-screen ads (the Forge): any banners up are taken down.
 let screen = ''
 export function showScreen(next) {
   if (next === screen) return
   screen = next
-  call((SDK) => SDK.ads.screen(next))
+  call((SDK) => (next ? SDK.ads.screen(next) : SDK.ads.hideScreen()))
 }
 
 export const canReward = () => call((SDK) => SDK.ads.isAvailable() === true, false)

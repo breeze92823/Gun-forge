@@ -16,5 +16,5 @@ notApplicable:
 - **canDie**: knocked out in the Dungeon (HP reaches 0). A fall that resets the player is not a death.
 - **Leaderboards**: Damage, Highest Stage, Guns Forged, Rebirths.
 - **Rewarded ads**: revive in the Dungeon, and one extra Lucky Wheel spin.
-- **Ad screens**: `gameplay` (banners off) and `panel` (any full-screen window, the Forge).
+- **Ad screens**: `gameplay` (banners off) and `panel` (any full-screen window). The Forge shows no on-screen ads (`hideScreen`).
 - **Game Ribbons**: listed in `Gun-forge-backend/src/boxity/badges.ts`.

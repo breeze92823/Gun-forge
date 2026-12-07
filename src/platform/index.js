@@ -81,7 +81,7 @@ export function installPlatform({ playerGroup }) {
 
 export function updatePlatform(dt, { inDungeon }) {
   reportJoins()
-  showScreen(forgeOpen() || document.querySelector('.win-back') ? 'panel' : 'gameplay')
+  showScreen(forgeOpen() ? null : document.querySelector('.win-back') ? 'panel' : 'gameplay')
   if (inDungeon && myEmote.id) myEmote.stop()
   if (fpsEl) {
     frames++
