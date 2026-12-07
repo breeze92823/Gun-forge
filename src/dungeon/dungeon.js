@@ -37,11 +37,11 @@ import { bossBar, bossIntro, createPreview, createShelf, crownPop, themeIsNew, z
 //    drops the stage's best; bosses drop two of it plus one of the next tier). E collects every
 //    ore in reach. Kills chain into streaks (DOUBLE KILL...).
 //  - Killing the wave clears the stage: the room turns green, Cash + XP, the next stage unlocks
-//    (first clear: the room becomes passable into the next zone) and the exit portal opens.
+//    (first clear: the room becomes passable into the next zone) and its Win pad arms.
 //    The wave returns after DUNGEON.respawn s to farm again. Every bossEvery-th stage is a boss.
 //  - Each yard has a gold Win pad: once that stage is cleared (this visit), E claims its bonus Cash
 //    and returns to the lobby.
-// The tutorial (tutorial.js) advances on entering, clearing, collecting and leaving by the portal.
+// The tutorial (tutorial.js) advances on entering, clearing, collecting and leaving by the Win pad.
 const E = DUNGEON.enemy
 const G = DUNGEON.gun
 const O = DUNGEON.origin
@@ -81,7 +81,6 @@ export function createDungeon(scene, { gate }) {
   let prevMode = 'character'
   let lastName = ''
   let entryCooldown = 0 // s before the hub gate may pull the player in again
-  let portalOpen = false // the exit portal, once a stage has been cleared this visit
   let streak = 0
   let sinceKill = 99
   let slow = 0 // hit-stop: s of slowed enemies after a kill
@@ -135,12 +134,6 @@ export function createDungeon(scene, { gate }) {
     enabled: () => active && nearestOre(3.4) !== null,
     action: () => collectNear(),
   })
-  const leaveSpot = addSpot({
-    x: arena.portal.x, y: 0, z: arena.portal.z, radius: 3.4, height: 3, text: 'Leave',
-    enabled: () => active && portalOpen && phase !== 'ko',
-    action: () => leave('portal'),
-  })
-
   const winCash = (k) => Math.max(1, Math.round(DUNGEON.cash(k) * DUNGEON.winPad.share * cashMult()))
   // E collects ores first (leaving would lose them), unless the backpack can't take any more.
   const winSpot = addSpot({
@@ -160,7 +153,7 @@ export function createDungeon(scene, { gate }) {
     addCash(cash)
     sfx.claim()
     hud.toast(`+${hud.formatNum(cash)} Cash from the Win pad!`, 'good')
-    leave('portal')
+    leave('pad')
   }
 
   const oreGeo = new DodecahedronGeometry(0.6, 0)
@@ -398,8 +391,6 @@ export function createDungeon(scene, { gate }) {
     clearOres()
     won.clear()
     revealed.clear()
-    portalOpen = false
-    arena.setPortal(false)
     arena.setLock(state.stage)
     prevMode = getMode()
     setMode('player')
@@ -421,7 +412,6 @@ export function createDungeon(scene, { gate }) {
     held = false
     disposeEnemies()
     clearOres()
-    arena.setPortal(false)
     hud.setDungeonHud(false)
     fireBtn.show(false)
     hud.setEnemyCounter(null)
@@ -431,7 +421,7 @@ export function createDungeon(scene, { gate }) {
     syncYawToPlayer()
     entryCooldown = 1.5
     sfx.portalWhoosh()
-    if (how === 'portal' && state.tutorial === STEP.leave) tutorialReached(STEP.leave + 1)
+    if (how === 'pad' && state.tutorial === STEP.leave) tutorialReached(STEP.leave + 1)
   }
 
   function cleared() {
@@ -440,10 +430,6 @@ export function createDungeon(scene, { gate }) {
     won.add(stage)
     track('clear')
     arena.setRoom(stage, 'clear')
-    portalOpen = true
-    arena.setPortal(true, stage)
-    leaveSpot.x = arena.portal.x
-    leaveSpot.z = arena.portal.z
     sfx.stageClear()
     const cash = Math.round(DUNGEON.cash(stage) * cashMult())
     addCash(cash)
@@ -872,7 +858,10 @@ export function createDungeon(scene, { gate }) {
     // What the tutorial guide points at in here.
     guideCtx: () => {
       const o = active ? nearestOre() : null
-      return { ore: o ? { x: o.x, y: 0, z: o.z } : null, portal: active && portalOpen ? arena.portal : null }
+      // The armed Win pad: this zone's, else the last one cleared this visit.
+      const k = active ? (won.has(stage) ? stage : [...won].pop()) : undefined
+      const pad = k ? arena.winPadAt(k) : null
+      return { ore: o ? { x: o.x, y: 0, z: o.z } : null, winPad: pad ? { x: pad.x, y: 0, z: pad.z } : null }
     },
     // Footsteps in the lane: the tile path is brick, the rest sand.
     surfaceAt: (x) => (Math.abs(x - O.x) < 5.6 ? 'brick' : 'grass'),

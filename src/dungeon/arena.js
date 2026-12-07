@@ -5,7 +5,6 @@ import { label, solidBox } from '../propkit.js'
 import { RAPIER, addFixed, world } from '../physics.js'
 import { block, brick, smooth } from '../hub/bricks.js'
 import { beamMaterial, ringMaterial } from '../fx/shaders.js'
-import { createEmitter } from '../fx/particles.js'
 import { makeSign } from './sign.js'
 
 // The dungeon lane, built once far from the hub (DUNGEON.origin): DUNGEON.zones stages in a row.
@@ -263,33 +262,6 @@ export function buildArena(scene) {
     return s
   }
 
-  // --- Exit portal (shown in a cleared zone's yard) ---
-  const P = DUNGEON.portal
-  const portal = new Group()
-  const pad = new Mesh(new CylinderGeometry(2.4, 2.6, 0.3, 28), smooth('#1f3f9a'))
-  pad.position.y = 0.15
-  pad.receiveShadow = true
-  const disc = new Mesh(new CircleGeometry(2.2, 40).rotateX(-Math.PI / 2), ringMaterial('#4fe3ff', 2.2, 1.4))
-  disc.position.y = 0.32
-  const beam = new Mesh(new CylinderGeometry(2.1, 2.1, 7, 28, 1, true), beamMaterial('#7fe8ff', 1.6, 0.55))
-  beam.position.y = 3.8
-  portal.add(pad, disc, beam)
-  scene.add(portal)
-  const home = { x: O.x + P.x, z: O.z + zoneFront(1) - P.back }
-  const sparkles = createEmitter(scene, {
-    boxes: [{ x: home.x, y: 1.5, z: home.z, sx: 1.8, sy: 1.2, sz: 1.8 }],
-    count: 60, life: 1.8, velocity: [0, 2.2, 0], spread: [0.2, 0.6, 0.2], size: 0.3, color: ['#bff3ff', '#4fe3ff', '#ffffff'], intensity: 2.4, sprite: 'sparkle', seed: 77,
-  })
-  const portalAt = { x: home.x, y: 0, z: home.z }
-  const setPortal = (on, k = 1) => {
-    portal.visible = on
-    if (sparkles) sparkles.visible = on
-    portalAt.z = O.z + zoneFront(k) - P.back
-    portal.position.set(portalAt.x, 0, portalAt.z)
-    if (sparkles) sparkles.position.z = portalAt.z - home.z
-  }
-  setPortal(false)
-
   // --- Win pads: one per zone (gold with a beam once armed, grey until then) ---
   const W = DUNGEON.winPad
   const baseGeo = new CylinderGeometry(1.8, 2, 0.3, 28)
@@ -341,11 +313,9 @@ export function buildArena(scene) {
   }
 
   return {
-    portal: portalAt,
     setWinPad,
     // World position of zone k's pad.
     winPadAt: (k) => winPads[k - 1].g.position,
-    setPortal,
     setRoom,
     setLock,
     signFor,
@@ -355,7 +325,6 @@ export function buildArena(scene) {
       winPads.forEach((p, i) => (p.g.visible = rooms[i].g.visible))
     },
     update(dt, t) {
-      beam.rotation.y = t * 0.6
       const o = 0.46 + Math.sin(t * 2.2) * 0.05
       for (const r of rooms) if (r.g.visible) r.mat.opacity = o
     },

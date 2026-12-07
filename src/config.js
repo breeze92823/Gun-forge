@@ -458,7 +458,6 @@ export const DUNGEON = {
   yard: 28,
   room: 16,
   spawnBack: 4, // m behind a zone's front edge where you arrive
-  portal: { x: 8.5, back: 14 }, // exit portal in a cleared zone's yard (x, m behind the front edge)
   // The gold Win pad in every zone's yard (x, m in front of the barrier room). Clearing the stage arms it
   // for this visit; claiming pays `share` x the stage's Cash on top and returns you to the lobby.
   winPad: { x: -3.5, front: 5, share: 0.5 },

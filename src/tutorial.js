@@ -9,7 +9,7 @@ import { lanes } from './hub/training.js'
 //   0 gate    hub: "Enter the Dungeon!"   trail -> DUNGEON gate      (done: entering)
 //   1 kill    dungeon: "Kill the Enemy!"  no arrow                   (done: first kill)
 //   2 collect dungeon: "Collect the Ore!" trail + marker -> the ore  (done: picked up)
-//   3 leave   dungeon: "Back to the Lobby!" trail + marker -> portal (done: left by the portal)
+//   3 leave   dungeon: "Back to the Lobby!" trail + marker -> Win pad (done: left by the pad)
 //   4 forge   hub: "Open the Forge!"      trail -> the forge         (done: Open pressed)
 //   5 craft   forge: "Forge a Gun!"       ring on Auto, then Forge   (done: a gun forged)
 //   6 equip   "Equip your Gun!"           ring on Equip / Backpack   (done: a forged gun equipped)
@@ -21,14 +21,14 @@ export const tutorialActive = () => state.tutorial < TUTORIAL_DONE
 
 const forgeSpot = { x: HUB.forge.x, y: 0, z: HUB.forge.z + 9, marker: false }
 
-// ctx: { inDungeon, gate: {x,y,z}, ore: {x,y,z} | null, portal: {x,y,z} | null }
+// ctx: { inDungeon, gate: {x,y,z}, ore: {x,y,z} | null, winPad: {x,y,z} | null }
 // -> { objective: text | null (hub only), target: guide target | null }
 export function tutorialGuide(ctx) {
   if (!tutorialActive()) return { objective: null, target: null }
   const step = state.tutorial
   if (ctx.inDungeon) {
     if (step === STEP.collect && ctx.ore) return { objective: TUTORIAL.steps[step].text, target: { ...ctx.ore, height: 2.6 } }
-    if (step === STEP.leave && ctx.portal) return { objective: TUTORIAL.steps[step].text, target: { ...ctx.portal, height: 4.2 } }
+    if (step === STEP.leave && ctx.winPad) return { objective: TUTORIAL.steps[step].text, target: { ...ctx.winPad, height: 4.2 } }
     return { objective: null, target: null }
   }
   // In the hub, any step before the Forge means "go (back) into the dungeon".
