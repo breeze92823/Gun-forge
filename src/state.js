@@ -1,7 +1,7 @@
 import { BOOSTS, ECONOMY, HUB, INDEX, TUTORIAL_DONE } from './config.js'
 
 // The player's progress: Cash, damage, level/XP, purchases, dungeon stage, backpack ores and
-// the tutorial. Where it is saved (the server, or this browser for guests) is net.js's job:
+// the tutorial. It is saved on the server only, by net.js:
 // it calls snapshot() to save and hydrate() to load. Every price is in Cash; there is no
 // premium currency.
 const fresh = () => ({
@@ -48,7 +48,7 @@ const fresh = () => ({
   autoOwned: false, // Auto Rebirth bought (Cash)
   lastSeen: 0, // epoch ms (minute precision) of the last save: offline training
   spinDeal: -1, // UTC day the Lucky Wheel's daily deal was used
-  adventLocal: { year: 0, opened: [], gifts: [] }, // Advent Calendar without a server (guests)
+  adventLocal: { year: 0, opened: [], gifts: [] }, // Advent Calendar without a server / database
   // Quests (meta/quests.js): d/w = the UTC day / week the counters belong to, dn/wn = counters per
   // kind, dc = daily quests claimed (indexes; 9 = the all-done bonus), ws = weekly steps claimed.
   quests: { d: '', dn: {}, dc: [], w: '', wn: {}, ws: 0 },

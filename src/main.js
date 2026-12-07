@@ -30,6 +30,7 @@ import { attachGun, equipGun, installShooting, poseArm, showGun, updateShooting 
 import { addPlaytime, onChange, set, state } from './state.js'
 import { burst } from './fx/particles.js'
 import { initNet, onServer } from './net.js'
+import { installSaveBadge } from './savebadge.js'
 import { installPresence, updatePresence } from './multiplayer/presence.js'
 import { installRemotes, updateRemotes } from './multiplayer/remotes.js'
 import { installGuide, updateGuide } from './guide.js'
@@ -102,10 +103,11 @@ bloxity.loadingStep('Starting physics')
 await initPhysics()
 
 let dungeon = null
-// Progress: this browser's save now, the server's once it answers (net.js).
+// Progress comes from, and goes to, the server only (net.js).
 installPresence({ inDungeon: () => !!dungeon?.active }) // before the first join
 onServer('replaced', () => toast('Your account is open in another tab: online features are off here', 'bad', 6))
 initNet()
+installSaveBadge()
 
 lighting = createLighting(scene, renderer, preset)
 addClouds(scene)

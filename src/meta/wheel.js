@@ -16,13 +16,12 @@ import { canReward, watchAd } from '../platform/ads.js'
 // spin (WHEEL.wedges ids, same weights as the backend) and keeps the pity counter: the exclusive
 // gun is guaranteed after WHEEL.pity spins without it. More spins are bought with Cash (paid here
 // first, refunded if the server refuses). Without a server (offline / no backend) the same rules
-// run on this browser. The client grants the prize once the result arrives.
+// run in this page only (nothing is saved). The client grants the prize once the result arrives.
 
 const N = WHEEL.wedges.length
 const SEG = 360 / N
 const FREE_EVERY = 15 * 60 * 1000
 const FREE_CAP = 5
-const LOCAL_KEY = 'gun-forge.wheel'
 const DAY_MS = 86_400_000
 let server = null // { spins, nextAt, pity, offset }
 let pendingBuy = null // { n, cost }
@@ -30,27 +29,16 @@ let pendingSpin = false
 let refresh = null
 let onResult = null
 
-// Stored accounts spin on the server; guests / no database on this browser (a server session's
-// memory would hand out fresh spins on every reload).
+// Saved players (guests too) spin on the server; without a database, in this page.
 const online = () => !!server && net.connected && net.persist
 const mode = () => (online() ? 'server' : hasServer() && net.connected && !net.hydrated ? 'loading' : 'local')
 
 // --- Local wheel (no server) ----------------------------------------------------------------------------
-function localLoad() {
-  try {
-    const s = JSON.parse(localStorage.getItem(LOCAL_KEY) || 'null')
-    if (s && Number.isFinite(s.spins)) return s
-  } catch {
-    // fall through
-  }
-  return { spins: 1, nextAt: Date.now() + FREE_EVERY, pity: 0 }
-}
-function localSave(s) {
-  try {
-    localStorage.setItem(LOCAL_KEY, JSON.stringify(s))
-  } catch {
-    // private mode
-  }
+const local = { spins: 1, nextAt: Date.now() + FREE_EVERY, pity: 0 }
+try {
+  localStorage.removeItem('gun-forge.wheel') // older versions saved the wheel in the browser
+} catch {
+  // storage blocked
 }
 function accrue(s, now = Date.now()) {
   while (s.spins < FREE_CAP && now >= s.nextAt) {
@@ -76,8 +64,7 @@ function localRoll(s) {
 
 export function view() {
   if (mode() === 'server') return { spins: server.spins, nextAt: server.nextAt - server.offset, pity: server.pity }
-  const s = accrue(localLoad())
-  return s
+  return { ...accrue(local) }
 }
 export const spinsReady = () => view().spins > 0
 
@@ -137,25 +124,19 @@ function buy(opt) {
     }
     return
   }
-  const s = accrue(localLoad())
-  s.spins += opt.n
-  localSave(s)
+  accrue(local).spins += opt.n
   toast(`+${opt.n} Spin${opt.n > 1 ? 's' : ''}!`, 'good')
   refresh?.()
 }
 
-// A rewarded ad for one spin. Stored accounts get it from the server (it checks the ad's token and
-// answers `spins`); everyone else on this browser.
+// A rewarded ad for one spin. Saved players get it from the server (it checks the ad's token and
+// answers `spins`); otherwise it is added in this page.
 async function adSpin(button) {
   if (mode() === 'loading') return toast('Connecting...', 'bad')
   button.disabled = true
   const server = mode() === 'server'
   if (await watchAd('spin', 'free-spin')) {
-    if (!server) {
-      const s = accrue(localLoad())
-      s.spins++
-      localSave(s)
-    }
+    if (!server) accrue(local).spins++
     toast('+1 Spin!', 'good')
   } else toast('No ad right now, try again later', 'bad')
   button.disabled = false
@@ -245,11 +226,9 @@ function render(body) {
       if (!sendServer('spin', {})) pendingSpin = false
       return
     }
-    const s = accrue(localLoad())
-    s.spins--
-    accrue(s)
-    const w = localRoll(s)
-    localSave(s)
+    accrue(local).spins--
+    accrue(local)
+    const w = localRoll(local)
     pendingSpin = false
     turn(body, wheel, w)
   })

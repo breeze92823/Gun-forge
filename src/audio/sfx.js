@@ -107,6 +107,15 @@ export function gunshot(kind = 'starter') {
   if (kind === 'ice') burst({ t, f: 6000, q: 2, a: 0.001, d: 0.1, gain: 0.05 })
 }
 
+// Another player's shot: quieter, from where they stand, and only while voices are spare.
+export function remoteGunshot(x, z) {
+  const s = spatial(x, z, 8, 40)
+  if (!s.gain || !voice(0.15, 0.5)) return
+  const t = now()
+  tone({ t, f: vary(180, 0.08), f2: 60, glide: 0.08, a: 0.001, d: 0.09, gain: 0.14 * s.gain, pan: s.pan })
+  burst({ t, f: vary(2400, 0.08), q: 0.7, a: 0.0006, d: 0.045, gain: 0.14 * s.gain, pan: s.pan })
+}
+
 // Bullet smacks a dummy: plastic/straw knock + a tiny reward ding scaled by lane power.
 export function hit(x, z, power = 1) {
   if (!voice(0.3, 1)) return

@@ -1,6 +1,6 @@
 // Boxity leaderboards (the trophy button and the game page). Stored accounts are reported by the
 // game server (backend boxity/report.ts); the browser submits only for players the server does not
-// store (guests, no database), so they have a rank too. Board ids must match the backend's.
+// report (guests, no database), so they have a rank too. Board ids must match the backend's.
 import { net } from '../net.js'
 import { onChange, state } from '../state.js'
 import { authState } from '../bloxity.js'
@@ -18,7 +18,7 @@ const sent = {}
 let timer = 0
 function submit() {
   timer = 0
-  if (!authState.ready || net.persist) return
+  if (!authState.ready || (net.persist && !net.guest)) return
   for (const { id } of BOARDS) {
     const v = Math.floor(state[id])
     if (!(v > START[id]) || sent[id] === v) continue

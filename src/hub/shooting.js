@@ -113,15 +113,17 @@ let scene = null
 export function installShooting(s) {
   scene = s
   for (let i = 0; i < 14; i++) tracers.push(makeTracer(s))
+  // The other players' shots have their own pool, so a busy lane never starves yours.
+  for (let i = 0; i < 24; i++) tracers.push({ ...makeTracer(s), remote: true })
   flash = new Mesh(flashGeo, new MeshBasicMaterial({ color: new Color('#fff1a0').multiplyScalar(4), transparent: true, blending: AdditiveBlending, depthWrite: false }))
   flash.visible = false
   s.add(flash)
 }
 
-function targetLane() {
-  const p = player.position
+// The lane a feet position stands in (between its entrance and the dummy), or null.
+function laneAt(p, usable = () => true) {
   for (const l of lanes) {
-    if (!state.lanes[l.index]) continue
+    if (!usable(l)) continue
     if (Math.abs(p.y - l.y) > 2.5) continue
     if (Math.abs(p.x - l.x) > l.w / 2 - 0.2) continue
     if (p.z > l.z1 + 1.5 || p.z < l.dummyZ + 2) continue
@@ -130,6 +132,7 @@ function targetLane() {
   }
   return null
 }
+const targetLane = () => laneAt(player.position, (l) => state.lanes[l.index])
 
 const muzzle = new Vector3()
 const aim = new Vector3()
@@ -181,36 +184,53 @@ export function updateShooting(dt) {
   }
 }
 
-function fire(lane) {
-  if (!gun) return
-  const tr = tracers.find((t) => !t.live)
-  if (!tr) return
-  gun.updateWorldMatrix(true, false)
-  gun.localToWorld(muzzle.set(gun.userData.muzzle, 0.15, 0))
+// Sends a tracer from a held gun's muzzle (left in `muzzle`) at the lane's dummy.
+function shoot(tr, from, lane, glow) {
+  from.updateWorldMatrix(true, false)
+  from.localToWorld(muzzle.set(from.userData.muzzle, 0.15, 0))
   const c = lane.creature
   tr.from.copy(muzzle)
   tr.to.set(lane.x + (Math.random() - 0.5) * 0.8, lane.y + 0.44 + c.height + (Math.random() - 0.5) * 0.8, lane.dummyZ + 0.6)
   tr.t = 0
   tr.dur = tr.from.distanceTo(tr.to) / COMBAT.tracerSpeed
   tr.lane = lane
-  tr.dmg = Math.round(shotDamage('train'))
   tr.live = true
   tr.m.visible = true
-  const glow = GUN_GLOW[trainGunId()] ?? '#ffe680'
   tr.m.material.color.set(glow).multiplyScalar(3)
+  burst(muzzle.x, muzzle.y, muzzle.z, { count: 5, speed: 3, spread: 0.6, life: 0.18, gravity: 0, size: 0.18, color: ['#fff1a0', glow], intensity: 3 })
+}
+const glowOf = (kind) => (Object.hasOwn(GUN_GLOW, kind) ? GUN_GLOW[kind] : '#ffe680')
+
+function fire(lane) {
+  if (!gun) return
+  const tr = tracers.find((t) => !t.live && !t.remote)
+  if (!tr) return
+  shoot(tr, gun, lane, glowOf(trainGunId()))
+  tr.dmg = Math.round(shotDamage('train'))
   flash.position.copy(muzzle)
   flash.visible = true
   flashLife = 0.06
   recoil = 1
-  burst(muzzle.x, muzzle.y, muzzle.z, { count: 5, speed: 3, spread: 0.6, life: 0.18, gravity: 0, size: 0.18, color: ['#fff1a0', glow], intensity: 3 })
   sfx.gunshot(trainGunId())
+}
+
+// Another player's auto-fire (multiplayer/remotes.js): it follows from where they stand, so nothing
+// is sent over the network. Only looks and sound. True when a shot went off.
+export function remoteFire(feet, held, kind) {
+  const lane = laneAt(feet)
+  const tr = lane && tracers.find((t) => !t.live && t.remote)
+  if (!tr) return false
+  shoot(tr, held, lane, glowOf(kind))
+  sfx.remoteGunshot(muzzle.x, muzzle.z)
+  return true
 }
 
 function impact(tr) {
   const l = tr.lane
   const { x, y, z } = tr.to
   hitLane(l)
-  burst(x, y, z, { count: 14, speed: 7, dir: [0, 0.3, 1], spread: 0.8, life: 0.45, gravity: 12, drag: 2, size: 0.22, color: ['#fff1a0', '#ffb02e', '#ffffff'], intensity: 3 })
+  burst(x, y, z, { count: tr.remote ? 7 : 14, speed: 7, dir: [0, 0.3, 1], spread: 0.8, life: 0.45, gravity: 12, drag: 2, size: 0.22, color: ['#fff1a0', '#ffb02e', '#ffffff'], intensity: 3 })
+  if (tr.remote) return
   burst(x, y, z, { count: 3, speed: 1.2, spread: 1, life: 0.5, gravity: -1, size: 0.9, color: '#ffffff', intensity: 0.6, sprite: 'puff' })
   // Training: each hit grows your base Damage by lane power x (1 + Training Boost); the
   // fraction carries over so small boosts still count.

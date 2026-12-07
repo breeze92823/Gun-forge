@@ -1,9 +1,9 @@
 // Draws the room's other players in the hub from the roster (backend WorldState): their avatar with
-// its walk cycle, gun, armor, aura, pets, name and title. Only players in the hub and within
+// its walk cycle, gun, shots in the training lanes, armor, aura, pets, name and title. Only players in the hub and within
 // PRESENCE.range are drawn. Everything in the roster came from another client, so ids are looked up
 // in this game's own catalogs and avatar links are limited to Bloxity.
 import { Group } from 'three'
-import { AURAS, COARSE_POINTER, DEV_MODE, PLAYER_DIMS, PRESENCE, RIG_HEIGHT, TITLES } from '../config.js'
+import { AURAS, COARSE_POINTER, COMBAT, DEV_MODE, PLAYER_DIMS, PRESENCE, RIG_HEIGHT, TITLES } from '../config.js'
 import { net } from '../net.js'
 import { label } from '../propkit.js'
 import { removeEmitter } from '../fx/particles.js'
@@ -12,7 +12,7 @@ import { buildLook, headLift } from '../platform/look.js'
 import { makeEmotePlayer } from '../platform/emotes.js'
 import { disposeAnimator, makeAnimator } from '../avatar/animator.js'
 import { gunMesh } from '../hub/guns.js'
-import { holdGun } from '../hub/shooting.js'
+import { holdGun, remoteFire } from '../hub/shooting.js'
 import { forgedMesh } from '../forge/models.js'
 import { auraEmitter, wearChest, wearHelmet } from '../meta/gear.js'
 import { PET, petMesh } from '../meta/models.js'
@@ -171,7 +171,7 @@ function create(p) {
   const turner = new Group() // heading: the character and pets
   group.add(turner)
   root.add(group)
-  const r = { group, turner, body: null, rig: { gun: null }, worn: {}, pets: [], generation: 0, avatarJson: null, animator: null, phase: Math.random() * 6, uid: '', emote: makeEmotePlayer(), emoteKey: '' }
+  const r = { group, turner, body: null, rig: { gun: null }, worn: {}, pets: [], generation: 0, avatarJson: null, animator: null, phase: Math.random() * 6, uid: '', emote: makeEmotePlayer(), emoteKey: '', cooldown: Math.random() * COMBAT.fireInterval, recoil: 0 }
   place(r, p)
   setBody(r, buildDefaultCharacter()) // visible at once; the real rig swaps in
   loadCharacter(r, p.avatar)
@@ -220,7 +220,14 @@ function update(r, p, dt) {
   if (p.speed > 0.5) r.emote.stop()
   const emoting = r.emote.update(r.body, dt)
   if (r.rig.gun) r.rig.gun.visible = !emoting
-  if (!emoting) holdGun(r.rig, dt, p.speed > 1)
+  r.recoil = Math.max(0, r.recoil - dt * 10)
+  if (!emoting) holdGun(r.rig, dt, p.speed > 1, r.recoil)
+  // Auto-fire while they stand in a training lane, at the same rate as yours.
+  r.cooldown = Math.max(0, r.cooldown - dt)
+  if (!emoting && r.rig.gun && r.cooldown === 0 && remoteFire(at, r.rig.gun, p.gun)) {
+    r.cooldown = COMBAT.fireInterval
+    r.recoil = 1
+  }
   r.phase += dt * (p.speed > 1 ? 12 : 3)
   const hop = p.speed > 1 ? Math.abs(Math.sin(r.phase)) * 0.35 : Math.sin(r.phase) * 0.05 + 0.05
   for (const pet of r.pets) pet.position.y = hop

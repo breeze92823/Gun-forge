@@ -11,9 +11,9 @@ import { bigBanner, cashIcon, el, powerIcon, tap } from './ui.js'
 import { grant as grantReward, info } from '../meta/rewards.js'
 
 // Daily Rewards: a 28-day calendar (DAILY in config). Each new UTC day unlocks one more day; any
-// unlocked day can be claimed. A signed-in player's calendar lives on the server (claims and skips
+// unlocked day can be claimed. A saved player's calendar (guests too) lives on the server (claims and skips
 // go through `claimDaily` / `skipDaily`, and the reward is granted only when the server says ok);
-// guests and offline play keep it in the save (`state.dailyLocal`, this browser's clock).
+// without a server or database it runs in this page (`state.dailyLocal`, this browser's clock).
 // Skips cost Cash (no premium currency anywhere).
 const N = DAILY.days.length
 const DAY_MS = 86_400_000
@@ -30,7 +30,7 @@ const mode = () => {
   return 'local'
 }
 
-// --- Local calendar (guests / no server) ---------------------------------------------------------------
+// --- Local calendar (no server / database) ---------------------------------------------------------------
 const today = () => Math.floor(Date.now() / DAY_MS)
 function rollLocal() {
   const d = state.dailyLocal

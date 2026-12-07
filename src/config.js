@@ -11,7 +11,7 @@ export const DEV_MODE = import.meta.env.VITE_DEV_MODE === 'true'
 
 // --- Server (net.js; ../Gun-forge-backend, room "world") -----------------------------
 // Dev builds talk to a local backend (VITE_SERVER_URL_DEV overrides); production resolves the
-// endpoint through the Bloxity SDK. No server reachable: the game plays on the browser save.
+// endpoint through the Bloxity SDK. No server reachable: the game plays, but nothing is saved.
 export const SERVER_URL = import.meta.env.DEV ? import.meta.env.VITE_SERVER_URL_DEV || 'ws://localhost:2567' : ''
 export const NET = {
   saveEvery: 5, // s: progress is sent at most this often (and when the tab hides or closes)
@@ -19,8 +19,9 @@ export const NET = {
   retryMax: 30, // ...up to this
   rejoin: 1, // s before joining again after the room closed
   replacedCode: 4100, // close code: this account joined elsewhere (backend REPLACED_CODE)
-  localKey: 'gun-forge.save.v2', // + ':' + user id: the browser save (guests, or no server)
-  legacyKey: 'gun-forge.save.v1', // the pre-server browser save, migrated once
+  // Browser saves from older versions, uploaded to the server once and removed (net.js).
+  localKey: 'gun-forge.save.v2', // + ':' + user id
+  legacyKey: 'gun-forge.save.v1',
   guestKey: 'gun-forge.guest',
   devKey: 'gun-forge.dev',
 }
@@ -324,7 +325,6 @@ export const AUDIO = {
 // --- Economy (state.js) ----------------------------------------------------------------
 // Every price in the game is in Cash (earned by playing). Nothing is ever bought with a premium currency.
 export const ECONOMY = {
-  storageKey: 'gun-forge.save.v1',
   startCash: 0,
   startDamage: 12,
   backpackSize: 4,
