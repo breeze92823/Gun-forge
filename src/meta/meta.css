@@ -316,6 +316,7 @@
 .wh-fast { flex-direction: row; gap: calc(var(--u) * 8); background: transparent; border: none; min-width: 0; font-size: calc(var(--u) * 36); }
 .wh-fast i { width: calc(var(--u) * 48); height: calc(var(--u) * 48); border-radius: calc(var(--u) * 10); background: #2a2d40; border: calc(var(--u) * 3) solid #10142b; display: grid; place-items: center; font-style: normal; color: #7dff5a; }
 .wh-next { font-size: calc(var(--u) * 24); color: #cfd6ff; }
+.wh-buy.wh-ad { min-height: max(44px, calc(var(--u) * 70)); background: linear-gradient(180deg, #c07bff, #7a3fd6); }
 
 /* --- Advent Calendar ---------------------------------------------------------------------------- */
 .win.win-advent { width: min(98vw, calc(var(--u) * 1320)); max-height: 96dvh; background: linear-gradient(180deg, #6b3a1f, #3f1f0e); }
@@ -400,4 +401,58 @@
   .adv-wrap { grid-template-columns: minmax(0, 0.35fr) minmax(0, 1.6fr) minmax(0, 0.35fr); }
   .adv-house { grid-column: auto; order: 0; }
   .adv-side { flex-direction: column; }
+}
+
+/* --- Quests (meta/quests.js) ------------------------------------------------------------------- */
+.win.win-quests { width: min(96vw, calc(var(--u) * 900)); }
+.win-quests .body { display: flex; flex-direction: column; gap: calc(var(--u) * 10); }
+.qs-head { display: flex; align-items: baseline; justify-content: space-between; gap: calc(var(--u) * 12); font-size: calc(var(--u) * 32); font-weight: 700; margin-top: calc(var(--u) * 6); }
+.qs-head small { font-size: calc(var(--u) * 20); color: #cfd6ff; }
+.qs-card { display: flex; align-items: center; gap: calc(var(--u) * 14); padding: calc(var(--u) * 12) calc(var(--u) * 16); border-radius: calc(var(--u) * 16); border: calc(var(--u) * 4) solid #10142b; background: linear-gradient(180deg, #4a4f6e, #31354d); }
+.qs-card.ready { background: linear-gradient(180deg, #3f8f4a, #2a5f33); }
+.qs-card.claimed { opacity: 0.6; }
+.qs-tx { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: calc(var(--u) * 6); font-size: calc(var(--u) * 26); }
+.qs-tx small { font-size: calc(var(--u) * 19); color: #cfd6ff; }
+.qs-bar { position: relative; height: calc(var(--u) * 30); border-radius: calc(var(--u) * 15); background: #1d2036; border: calc(var(--u) * 3) solid #10142b; overflow: hidden; }
+.qs-bar i { position: absolute; inset: 0 auto 0 0; background: linear-gradient(180deg, #7dff5a, #2fae4a); }
+.qs-bar span { position: relative; display: block; text-align: center; font-size: calc(var(--u) * 19); line-height: calc(var(--u) * 24); }
+.qs-rw { display: flex; align-items: center; gap: calc(var(--u) * 6); font-size: calc(var(--u) * 24); white-space: nowrap; }
+.qs-rw .ci, .qs-art svg, .qs-art img { width: calc(var(--u) * 34); height: calc(var(--u) * 34); }
+.qs-art { display: inline-flex; }
+.qs-card .fbtn { min-width: calc(var(--u) * 150); min-height: 44px; }
+.hud-sq.quest-ready { animation: quest-pulse 1s ease-in-out infinite; }
+@keyframes quest-pulse { 50% { transform: scale(1.08); filter: brightness(1.25); } }
+@media (max-width: 600px) {
+  .qs-card { flex-wrap: wrap; }
+  .qs-tx { flex-basis: 100%; }
+  .qs-rw { flex: 1 1 auto; }
+}
+
+/* --- Workshop + Enchant (meta/workshop.js) -------------------------------------------------------- */
+.ws-wrap { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: calc(var(--u) * 14); }
+.ws-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(var(--u) * 150), 1fr)); gap: calc(var(--u) * 8); align-content: start; max-height: min(64dvh, calc(var(--u) * 620)); overflow: auto; }
+.ws-gun { position: relative; display: flex; flex-direction: column; align-items: center; gap: calc(var(--u) * 2); min-height: 44px; padding: calc(var(--u) * 8); border-radius: calc(var(--u) * 14); border: calc(var(--u) * 4) solid #10142b; background: radial-gradient(circle at 50% 30%, color-mix(in srgb, var(--rc) 45%, #4a4f6e), #2a2d40); }
+.ws-gun.on { outline: calc(var(--u) * 4) solid #ffd21f; }
+.ws-gun img { width: 100%; aspect-ratio: 2 / 1; object-fit: contain; }
+.ws-gun .nm { font-size: calc(var(--u) * 18); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-gun .mm { font-size: calc(var(--u) * 20); color: #ffd86a; }
+.ws-gun .ok { position: absolute; top: calc(var(--u) * 4); right: calc(var(--u) * 8); color: #7dff5a; }
+.ws-side { display: flex; flex-direction: column; gap: calc(var(--u) * 10); padding: calc(var(--u) * 14); border-radius: calc(var(--u) * 16); border: calc(var(--u) * 4) solid #10142b; background: radial-gradient(circle at 30% 10%, color-mix(in srgb, var(--rc) 35%, #3a3f5c), #262a3d); }
+.ws-top { display: flex; align-items: center; gap: calc(var(--u) * 12); font-size: calc(var(--u) * 28); }
+.ws-top img { width: calc(var(--u) * 150); aspect-ratio: 2 / 1; object-fit: contain; }
+.ws-top small { display: block; font-size: calc(var(--u) * 20); }
+.ws-lvl, .ws-stat { font-size: calc(var(--u) * 26); }
+.ws-stat em { color: #7dff5a; font-style: normal; }
+.ws-fodder { display: flex; flex-direction: column; gap: calc(var(--u) * 6); font-size: calc(var(--u) * 20); }
+.ws-frow { display: flex; gap: calc(var(--u) * 8); }
+.ws-slot { width: calc(var(--u) * 96); height: calc(var(--u) * 60); display: grid; place-items: center; border-radius: calc(var(--u) * 10); border: calc(var(--u) * 3) solid #10142b; background: color-mix(in srgb, var(--rc, #555) 40%, #2a2d40); font-size: calc(var(--u) * 30); }
+.ws-slot img { width: 90%; height: 90%; object-fit: contain; }
+.ws-slot.empty { border-style: dashed; color: #8d94b5; }
+.ws-hint { font-size: calc(var(--u) * 18); color: #cfd6ff; }
+.ws-perks { display: flex; flex-direction: column; gap: calc(var(--u) * 6); }
+.ws-perk { display: flex; justify-content: space-between; gap: calc(var(--u) * 10); padding: calc(var(--u) * 8) calc(var(--u) * 12); border-radius: calc(var(--u) * 10); border: calc(var(--u) * 3) solid #10142b; background: color-mix(in srgb, var(--pc) 35%, #2a2d40); font-size: calc(var(--u) * 22); }
+.ws-go { min-height: 48px; font-size: calc(var(--u) * 28); margin-top: auto; }
+@media (max-width: 700px), (orientation: portrait) {
+  .ws-wrap { grid-template-columns: 1fr; }
+  .ws-list { max-height: 32dvh; }
 }

@@ -23,9 +23,21 @@ let canvas = null
 const touch = { x: 0, z: 0, sprint: false }
 
 export const isLocked = () => !!canvas && document.pointerLockElement === canvas
+
+// While any of these is up the player needs the cursor: no pointer lock. All are direct children of
+// <body> (the Forge marks <body> itself), which is what watchUi observes.
+const UI_OVERLAYS = ':scope > .win-back, :scope > .pf-death, :scope > .hatch, :scope > .adv-reveal, :scope > .offline-pop'
+const uiOpen = () => document.body.classList.contains('forge-open') || !!document.body.querySelector(UI_OVERLAYS)
+
+function releaseForUi() {
+  if (!isLocked() || !uiOpen()) return
+  orbiting = false
+  document.exitPointerLock()
+}
+
 // Pointer lock can reject (sandboxed frame, post-Escape cooldown); that is not a fault.
 export function requestLock() {
-  if (!canvas || isLocked()) return
+  if (!canvas || isLocked() || uiOpen()) return
   const r = canvas.requestPointerLock?.()
   if (r instanceof Promise) r.catch(() => {})
 }
@@ -63,7 +75,9 @@ export function install(showMenu, canvasEl) {
   canvas = canvasEl
   document.addEventListener('pointerlockchange', () => {
     if (isLocked()) orbiting = false
+    releaseForUi() // a lock that landed after the UI opened
   })
+  new MutationObserver(releaseForUi).observe(document.body, { childList: true, attributes: true, attributeFilter: ['class'] })
   window.addEventListener('keydown', (e) => {
     if (e.target instanceof HTMLInputElement) return
     if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault()

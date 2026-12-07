@@ -3,9 +3,10 @@ import { onChange, set, spend, state } from '../state.js'
 import { formatNum, toast } from '../hud/hud.js'
 import { player } from '../player.js'
 import { label } from '../propkit.js'
-import { createEmitter } from '../fx/particles.js'
+import { createEmitter, removeEmitter } from '../fx/particles.js'
 import * as hubSfx from '../audio/sfx.js'
 import { ARMOR_BY_ID, chestMesh, helmetMesh } from './models.js'
+import { headLift } from '../platform/look.js'
 
 // Gear on the player: armor (helmet + chest drawn on the avatar's bones, each with an eye toggle),
 // the equipped aura (a particle halo that follows you) and the title over your head.
@@ -93,6 +94,35 @@ function clearMesh(m) {
 }
 // Rig units (the avatar is scaled to metres on its root): the head sits on Neck1 (radius 0.8),
 // the torso grows up from Spine1 (1.35 x 2.4 x 0.68).
+// An uploaded character has its own head and torso size (platform/look.js).
+function fitTo(bone, m) {
+  const fit = bone.userData.armorFit
+  if (!fit) return
+  m.updateMatrix()
+  m.matrix.premultiply(fit).decompose(m.position, m.quaternion, m.scale)
+}
+// Puts a helmet / chest piece on a rig's bones; null when there is none to wear.
+export function wearHelmet(nodes, id) {
+  const def = Object.hasOwn(ARMOR_BY_ID, id) ? ARMOR_BY_ID[id] : null
+  if (!def || !nodes.Neck1) return null
+  const m = helmetMesh(def)
+  m.scale.setScalar(1.62)
+  m.position.set(0, 0.86, 0)
+  fitTo(nodes.Neck1, m)
+  nodes.Neck1.add(m)
+  return m
+}
+export function wearChest(nodes, id) {
+  const def = Object.hasOwn(ARMOR_BY_ID, id) ? ARMOR_BY_ID[id] : null
+  if (!def || !nodes.Spine1) return null
+  const m = chestMesh(def)
+  m.scale.set(2.15, 1.74, 2.4) // fitted by eye to player.glb's torso
+  m.position.set(0, 1.35, 0)
+  fitTo(nodes.Spine1, m)
+  nodes.Spine1.add(m)
+  return m
+}
+
 function syncArmor() {
   const wantH = state.showHelmet ? state.helmet : ''
   const wantC = state.showChest ? state.chest : ''
@@ -100,24 +130,12 @@ function syncArmor() {
   if (shown.helmet !== wantH || (helm && helm.parent !== n.Neck1)) {
     helm = clearMesh(helm)
     shown.helmet = wantH
-    const def = ARMOR_BY_ID[wantH]
-    if (def && n.Neck1) {
-      helm = helmetMesh(def)
-      helm.scale.setScalar(1.62)
-      helm.position.set(0, 0.86, 0)
-      n.Neck1.add(helm)
-    }
+    helm = wearHelmet(n, wantH)
   }
   if (shown.chest !== wantC || (chest && chest.parent !== n.Spine1)) {
     chest = clearMesh(chest)
     shown.chest = wantC
-    const def = ARMOR_BY_ID[wantC]
-    if (def && n.Spine1) {
-      chest = chestMesh(def)
-      chest.scale.set(2.15, 1.74, 2.4) // fitted by eye to player.glb's torso
-      chest.position.set(0, 1.35, 0)
-      n.Spine1.add(chest)
-    }
+    chest = wearChest(n, wantC)
   }
 }
 
@@ -143,12 +161,16 @@ function syncAura() {
   if (key === auraShown || !scene) return
   auraShown = key
   if (auraFx) {
-    auraFx.removeFromParent()
-    auraFx.geometry?.dispose()
+    removeEmitter(auraFx)
     auraFx = null
   }
   if (!a) return
-  auraFx = createEmitter(scene, {
+  auraFx = auraEmitter(scene, a)
+}
+
+// A particle halo for aura `a` (an AURAS entry); the caller moves it with its wearer.
+export function auraEmitter(parent, a) {
+  return createEmitter(parent, {
     boxes: [{ x: 0, y: 1.1, z: 0, sx: 0.9, sy: 1.1, sz: 0.9 }],
     count: 46, life: 1.8, velocity: [0, 0.9, 0], spread: [0.3, 0.3, 0.3], swirl: 2.2, center: [0, 0, 0],
     size: 0.26, color: a.colors, intensity: 2.6, twinkle: 6, sprite: a.sprite, seed: 4242, maxPx: 40,
@@ -165,6 +187,7 @@ export function setGearAvatar(next) {
 }
 
 export function updateGear() {
+  if (titleSprite) titleSprite.position.y = 2.55 + headLift(avatar)
   if (auraFx) {
     const p = player.renderPosition
     auraFx.position.set(p.x, p.y, p.z)

@@ -24,6 +24,7 @@ const proportionListeners = new Set()
 const authListeners = new Set()
 const settingListeners = new Set()
 const respawnListeners = new Set()
+const playerListeners = new Set()
 const unsubscribers = []
 
 function emit(listeners, ...args) {
@@ -60,6 +61,48 @@ export function onSetting(fn) {
 export function onRespawnRequest(fn) {
   respawnListeners.add(fn)
   return () => respawnListeners.delete(fn)
+}
+
+// Every portal -> game event: fn(name, data) ('play_emote', 'stop_emote', 'pointer_lock_changed'...).
+export function onPlayerEvent(fn) {
+  playerListeners.add(fn)
+  return () => playerListeners.delete(fn)
+}
+
+// The environment the platform told this page; prod when nothing was told. The only place
+// Boxity hosts come from.
+const PROD_ENV = {
+  env: 'prod',
+  apiUrl: 'https://api.bloxity.io',
+  playUrl: 'https://play.bloxity.io',
+  portalUrl: 'https://bloxity.io',
+  staticUrl: 'https://static.bloxity.io',
+}
+export function environment() {
+  try {
+    const told = sdk()?.environment?.() ?? (typeof window !== 'undefined' ? window.BLOXITY_ENV : null)
+    return { ...PROD_ENV, ...(told?.apiUrl ? told : null) }
+  } catch {
+    return PROD_ENV
+  }
+}
+
+// The signed-in player's JWT, for the game server to verify; '' for guests.
+export function getToken() {
+  try {
+    return sdk()?.auth.getToken() || ''
+  } catch {
+    return ''
+  }
+}
+
+// Inside the Boxity portal, whose own menu holds sound and graphics.
+export function isEmbedded() {
+  try {
+    return sdk()?.portal.isEmbeddedInLegion() === true
+  } catch {
+    return false
+  }
 }
 
 // --- Auth ---------------------------------------------------------------
@@ -106,25 +149,6 @@ export function displayName() {
   return sdk() ? 'Guest' : 'Offline'
 }
 
-// The player's Bloxity profile picture (user, else the guest's derived one) as an absolute
-// http(s) URL, '' when there is none. Relative paths resolve against the CDN (staticUrl).
-export function getPfp() {
-  const raw = authState.user?.pfp || authState.guest?.pfp
-  if (typeof raw !== 'string' || !raw) return ''
-  try {
-    let base = 'https://static.bloxity.io'
-    try {
-      base = sdk()?.environment?.()?.staticUrl || base
-    } catch {
-      // Older SDK builds have no environment().
-    }
-    const url = new URL(raw, base)
-    return /^https?:$/.test(url.protocol) ? url.href : ''
-  } catch {
-    return ''
-  }
-}
-
 // --- Init ---------------------------------------------------------------
 let initialised = false
 
@@ -143,7 +167,8 @@ export function init() {
 
   try {
     const onLocalhost = /^(localhost|127\.0\.0\.1)$/.test(window.location.hostname)
-    SDK.init(onLocalhost ? { gameSlug: GAME_SLUG, portalUrl: 'https://bloxity.io' } : { gameSlug: GAME_SLUG })
+    SDK.init(onLocalhost ? { gameSlug: GAME_SLUG, portalUrl: environment().portalUrl } : { gameSlug: GAME_SLUG })
+    SDK.game.registerFeature?.('emotes') // at once: the portal decides early which buttons to show
     SDK.game.loadingStep(`Loading ${GAME_TITLE}`)
 
     for (const key of Object.keys(SETTINGS)) {
@@ -178,8 +203,9 @@ export function init() {
     }
 
     unsubscribers.push(
-      SDK.player.onEvent((event) => {
+      SDK.player.onEvent((event, data) => {
         if (event === 'respawn_request') emit(respawnListeners)
+        emit(playerListeners, event, data)
       }),
     )
 
@@ -232,11 +258,14 @@ export function teardown() {
 
 // --- Avatar accessors (null when the SDK is unavailable or the call throws) ---
 export function getEquippedAvatar() {
-  if (latestEquipped) return latestEquipped
   try {
-    return sdk()?.avatar.getEquipped() ?? null
+    const known = sdk()?.avatar.getEquipped() ?? null
+    const guest = authState.user ? null : sdk()?.auth.getGuest?.()?.avatar
+    const look = latestEquipped ?? guest ?? known
+    // A change event or a guest's look may leave out the uploaded character: keep the SDK's.
+    return look && { ...look, characterId: look.characterId ?? known?.characterId }
   } catch {
-    return null
+    return latestEquipped
   }
 }
 
@@ -244,7 +273,8 @@ export function getEquippedAvatar() {
 // headScale }, normalised around 1.0; loader.js applyProportions() consumes it.
 export function getProportions() {
   try {
-    const current = sdk()?.avatar.getProportions()
+    const guest = authState.user ? null : sdk()?.auth.getGuest?.()?.avatar?.proportions
+    const current = { ...sdk()?.avatar.getProportions(), ...guest }
     return latestProportions ? { ...current, ...latestProportions } : current ?? null
   } catch {
     return latestProportions
@@ -254,7 +284,8 @@ export function getProportions() {
 // Skin texture URL with the worn face, shirt and pants already drawn on.
 export function getSkinTextureUrl() {
   try {
-    const url = sdk()?.avatar?.getSkinTextureUrl?.()
+    const equipped = getEquippedAvatar()
+    const url = (equipped && sdk()?.avatar?.getSkinTextureUrlFor?.(equipped)) || sdk()?.avatar?.getSkinTextureUrl?.()
     return typeof url === 'string' && url ? url : null
   } catch {
     return null

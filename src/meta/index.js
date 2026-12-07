@@ -7,6 +7,8 @@ import { installRebirth } from './rebirth.js'
 import { installWheel } from './wheel.js'
 import { installAdvent } from './advent.js'
 import { installBackpack2 } from './backpack.js'
+import { installQuests } from './quests.js'
+import { installWorkshop } from './workshop.js'
 import { grant } from './rewards.js'
 import { set, state } from '../state.js'
 
@@ -23,6 +25,8 @@ export function installMeta(scene, { playerGroup, equip } = {}) {
   installWheel()
   installAdvent(scene)
   installBackpack2({ equip })
+  installQuests()
+  installWorkshop()
   // Dev: __meta.grant({ kind: 'item', id: 'dmg', n: 3 }), __meta.set('level', 20)
   if (import.meta.env.DEV) window.__meta = { grant, set, state }
 }

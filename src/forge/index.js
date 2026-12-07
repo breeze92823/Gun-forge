@@ -1,7 +1,7 @@
 import './forge.css'
 import { Box3, Color, Group, Vector3 } from 'three'
 import { CAMERA, FORGE, ORES } from '../config.js'
-import { set, spend, state, tutorialReached } from '../state.js'
+import { set, spend, state, tutorialReached, countForge } from '../state.js'
 import { STEP } from '../tutorial.js'
 import { burst } from '../fx/particles.js'
 import { setDucked } from '../audio/core.js'
@@ -244,7 +244,7 @@ function renderSelect() {
   ui.go.classList.toggle('ready', n > 0)
   ui.auto.disabled = !kinds.length
   ui.clear.disabled = !n
-  ui.title.textContent = n ? 'Forge a Gun!' : kinds.length ? 'Add ore!' : 'Forge'
+  ui.title.textContent = n ? `Forge a Gun! ${n}/${FORGE.maxOres}` : kinds.length ? `Add up to ${FORGE.maxOres} ores!` : 'Forge'
   renderOdds()
 }
 
@@ -276,6 +276,11 @@ function addOre(id) {
   if (!crucible[id] && Object.keys(crucible).length >= FORGE.slots) {
     hubSfx.denied()
     flashText('Slots full!')
+    return
+  }
+  if (total() >= FORGE.maxOres) {
+    hubSfx.denied()
+    flashText(`Max ${FORGE.maxOres} ores!`)
     return
   }
   crucible[id] = (crucible[id] ?? 0) + 1
@@ -311,6 +316,7 @@ function autoFill() {
   for (const id of order) {
     let n = have[id] ?? 0
     while (n-- > 0) {
+      if (total() >= FORGE.maxOres) break
       if (!crucible[id] && Object.keys(crucible).length >= FORGE.slots) break
       crucible[id] = (crucible[id] ?? 0) + 1
       pending.push({ id, at: delay })
@@ -383,6 +389,7 @@ function startForge() {
   }
   gun = rollGun(crucible)
   state.ores = left
+  countForge()
   set('forged', [...state.forged, saved(gun)])
   pending = []
   // Any chunk still in the air lands immediately.

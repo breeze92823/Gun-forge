@@ -1,7 +1,7 @@
 // Every tunable constant lives here; the rest of src/ holds no theme values.
 
 // --- Identity -------------------------------------------------------------
-export const GAME_SLUG = 'gun-forge' // slug registered on bloxity.io
+export const GAME_SLUG = 'Gun-forge' // slug registered on bloxity.io (also the backend's LEGION_GAME_ID)
 export const GAME_TITLE = 'Gun Forge'
 
 // Forces the Bloxity SDK and avatar CDN to be treated as unavailable (see .env.example).
@@ -16,10 +16,19 @@ export const NET = {
   retry: 2, // s before the first reconnect; doubles after each failure...
   retryMax: 30, // ...up to this
   rejoin: 1, // s before joining again after the room closed
+  replacedCode: 4100, // close code: this account joined elsewhere (backend REPLACED_CODE)
   localKey: 'gun-forge.save.v2', // + ':' + user id: the browser save (guests, or no server)
   legacyKey: 'gun-forge.save.v1', // the pre-server browser save, migrated once
   guestKey: 'gun-forge.guest',
   devKey: 'gun-forge.dev',
+}
+
+// --- Other players in the hub (multiplayer/) --------------------------------------------
+export const PRESENCE = {
+  poseEvery: 0.1, // s between position updates
+  lookEvery: 0.5, // s between checks for a changed loadout
+  range: 90, // m: farther players are not drawn...
+  rangeTouch: 50, // ...and sooner on phones and tablets
 }
 
 // --- World (metres: +X east, +Z south, +Y up) -------------------------------
@@ -185,7 +194,12 @@ export const CAMERA = {
 // --- Bloxity (bloxity.js, avatar/) -------------------------------------------------
 // SDK setting keys this game listens for; registering a listener makes the control
 // appear in the portal's settings menu.
+// Log in / Friends / Invite / Avatar buttons (platform/social-ui.js). Boxity draws these itself and
+// refuses to publish a game that repeats them, so inside Boxity they stay off.
+export const PLATFORM_BUTTONS = { insideBloxity: false }
+
 export const SETTINGS = {
+  master_volume: { def: '80', type: 'number', min: 0, max: 100 },
   graphics_quality: { def: DEFAULT_GRAPHICS, type: 'enum', values: ['Low', 'Medium', 'High', 'Ultra'] },
   camera_sensitivity: { def: '1', type: 'number', min: 0.1, max: 5 },
   show_fps: { def: 'false', type: 'bool' },
@@ -321,10 +335,13 @@ export const ECONOMY = {
   ],
   upgradeGrowth: 1.18, // price multiplier after each purchase of the same upgrade
   xpBase: 15, // xp needed for level 2; grows by xpGrowth per level
-  xpGrowth: 1.5,
+  xpGrowth: 1.3,
   // Training: every hit on a lane dummy adds lane power x (1 + Training Boost) to your base Damage
   // (fractions carry over). Cash comes from the Dungeon, selling ore/guns and Daily Rewards.
   trainPerHit: 1,
+  // The Train gun's power counts as power^trainGunPow (meta/bonus.js trainGain), so a strong gun helps
+  // training without the two multiplying each other into a runaway.
+  trainGunPow: 0.2,
 }
 
 // --- Combat (hub/shooting.js) ----------------------------------------------------------
@@ -440,7 +457,15 @@ export const DUNGEON = {
   room: 16,
   spawnBack: 4, // m behind a zone's front edge where you arrive
   portal: { x: 8.5, back: 14 }, // exit portal in a cleared zone's yard (x, m behind the front edge)
+  // The gold Win pad in every zone's yard (x, m in front of the barrier room). Clearing the stage arms it
+  // for this visit; claiming pays `share` x the stage's Cash on top and returns you to the lobby.
+  winPad: { x: -3.5, front: 5, share: 0.5 },
   respawn: 30, // s before a cleared stage's enemies come back (farm it again)
+  // Rebirths needed to unlock stage n (every 5 stages): stages 6-10 need Rebirth 1, ... 26-30 Rebirth 5.
+  // Clearing the stage before a gate unlocks it only once you have these rebirths. Paced together
+  // with REBIRTH.levels so each block of 5 stages takes a little longer than the one before.
+  rebirthGates: [0, 1, 2, 3, 4, 5],
+  rebirthGate: (n) => DUNGEON.rebirthGates[Math.min(DUNGEON.rebirthGates.length - 1, Math.floor((n - 1) / 5))],
   // Stage n scaling: exponential and steepening (stage 10 ~4.5K, 20 ~9M, 30 ~44B suggested damage).
   suggested: (n) => Math.round(12 * ZONE_G(n)),
   hpShots: 6, // an enemy's hp = this many shots at the suggested damage
@@ -499,6 +524,7 @@ export const DUNGEON = {
 export const FORGE = {
   stage: { x: -4000, z: 0 }, // the forging cinematic's set, far beyond CAMERA.far from the hub
   slots: 4, // distinct ore kinds in the crucible at once
+  maxOres: 6, // ores in the crucible at once, all kinds together (Auto takes the best)
   maxGuns: 24, // forged guns the backpack holds
   skipCost: 35, // Cash: skip the cinematic (hammer quality counts as GREAT)
   rarities: [
@@ -528,7 +554,7 @@ export const FORGE = {
     prismite: [0, 0, 0, 0, 14, 36, 50],
     starheart: [0, 0, 0, 0, 8, 32, 60],
   },
-  extraOreShift: 0.12, // every ore past the first moves this share of each tier's weight one tier up
+  extraOreShift: 0.04, // every ore past the first moves this share of each tier's weight one tier up
   oreValue: Object.fromEntries(ORES.map((o) => [o.id, o.value])), // Cash when sold (ORES[].value)
   // Hammer mini-game: a ring shrinks onto the target; tap when they meet.
   hammer: { taps: 5, ringTime: 1.05, speedUp: 0.9, perfect: 0.11, great: 0.26, scores: { perfect: 1, great: 0.65, ok: 0.3, late: 0.1 } },
@@ -585,9 +611,12 @@ export const FARM = { key: 'KeyF' } // teleports to your best unlocked training 
 // --- Rebirth (meta/rebirth.js): resets Power (base Damage, the bottom upgrades) and Level -------
 // r = rebirths done so far.
 export const REBIRTH = {
-  level: (r) => 6 + r * 4, // Level needed for the next rebirth
+  // Level needed for the next rebirth: levels[r] for the first ones (a quick first rebirth, then
+  // even steps through the Dungeon's rebirth gates), +3 per rebirth after the table.
+  levels: [12, 21, 25, 28, 30],
+  level: (r) => (r < REBIRTH.levels.length ? REBIRTH.levels[r] : REBIRTH.levels.at(-1) + 3 * (r - REBIRTH.levels.length + 1)),
   damage: (r) => (r <= 0 ? 1 : 1.5 * Math.pow(1.25, r - 1)), // damage multiplier after r rebirths
-  train: (r) => Math.pow(2, r), // training pad power after r rebirths
+  train: (r) => Math.pow(1.6, r), // training pad power after r rebirths
   offlineHours: (r) => 3 + r, // offline training is paid for at most this long
   skipCost: (r) => Math.round(2500 * Math.pow(3.2, r)), // Cash: rebirth without the Level
   autoCost: 45000, // Cash, once: Auto Rebirth (rebirths by itself as soon as the Level is reached)
@@ -763,4 +792,72 @@ export const ADVENT = {
     21: { kind: 'armor', id: 'starCrown' },
     25: { kind: 'bundle', list: [{ kind: 'aura', id: 'snowfall' }, { kind: 'pet', id: 'glacier' }] },
   },
+}
+
+// --- Quests (meta/quests.js; the hub's Quests board + the HUD's quest button) ----------------------
+// Three daily quests (picked from `pool` by the UTC date) and a weekly chain (one step at a time,
+// counted from the start of the UTC week, Monday). Progress is counted by state.track(kind, n).
+// Kinds: kill (dungeon enemies), boss (dungeon bosses), clear (dungeon waves cleared), forge (guns
+// forged), train (training hits), hatch (eggs hatched), spin (Lucky Wheel spins), enchant (rolls),
+// workshop (gun upgrades). cash = the reward in Cash as a multiple of one clear of your best
+// stage (DUNGEON.cash), so it keeps up with your progress; item = an extra reward (meta/rewards.js).
+export const QUESTS = {
+  daily: 3,
+  pool: [
+    { id: 'kill', kind: 'kill', text: 'Defeat {n} dungeon enemies', n: 40, cash: 3 },
+    { id: 'clear', kind: 'clear', text: 'Clear {n} dungeon waves', n: 12, cash: 3 },
+    { id: 'boss', kind: 'boss', text: 'Defeat {n} bosses', n: 3, cash: 4 },
+    { id: 'forge', kind: 'forge', text: 'Forge {n} guns', n: 4, cash: 4 },
+    { id: 'train', kind: 'train', text: 'Land {n} training hits', n: 500, cash: 2 },
+    { id: 'hatch', kind: 'hatch', text: 'Hatch {n} eggs', n: 2, cash: 3 },
+    { id: 'spin', kind: 'spin', text: 'Spin the Lucky Wheel {n} times', n: 2, cash: 2 },
+    { id: 'enchant', kind: 'enchant', text: 'Enchant a gun {n} times', n: 3, cash: 3 },
+    { id: 'workshop', kind: 'workshop', text: 'Upgrade a gun at the Workshop {n} times', n: 2, cash: 3 },
+  ],
+  // All three dailies claimed: this bonus.
+  dailyBonus: { kind: 'item', id: 'luck', n: 1 },
+  weekly: [
+    { kind: 'kill', text: 'Defeat {n} dungeon enemies', n: 250, cash: 10, item: { kind: 'item', id: 'dmg', n: 2 } },
+    { kind: 'forge', text: 'Forge {n} guns', n: 20, cash: 12, item: { kind: 'item', id: 'luck', n: 2 } },
+    { kind: 'boss', text: 'Defeat {n} bosses', n: 20, cash: 15, item: { kind: 'item', id: 'frostEgg', n: 1 } },
+    { kind: 'enchant', text: 'Enchant a gun {n} times', n: 15, cash: 18, item: { kind: 'item', id: 'cash', n: 2 } },
+    { kind: 'train', text: 'Land {n} training hits', n: 6000, cash: 25, item: { kind: 'item', id: 'nebulaEgg', n: 1 } },
+  ],
+}
+
+// --- Workshop (meta/workshop.js; the hub's Workshop): upgrade a forged gun level by level ----------
+// Each level adds `per` to the gun's power (x (1 + per x level)). A level costs Cash (the gun's
+// rarity value x cashK x growth^level) and `fodder` other forged guns of at least the same rarity
+// (never locked or equipped ones), so spare guns are merged instead of sold.
+export const WORKSHOP = {
+  max: 20,
+  per: 0.05,
+  cashK: 6,
+  growth: 1.32,
+  fodder: (level) => (level < 5 ? 1 : level < 12 ? 2 : 3),
+}
+
+// --- Enchant (meta/enchant.js; the hub's Enchant stall): random perks on a forged gun -----------------
+// A gun has 1 perk slot (2 from Legendary up). A roll re-rolls every slot; its Cash cost grows with
+// every roll of that gun (cost x growth^rolls). Each perk rolls a tier (weights) for its value.
+// Perks act while the gun is your Fight gun (meta/bonus.js): dmg = +Damage, crit = +crit chance,
+// boss = +Boss Damage, cash = +dungeon Cash, ore = chance of an extra ore per kill.
+export const ENCHANT = {
+  slots: (rarity) => (rarity >= 4 ? 2 : 1),
+  cost: (rarity) => Math.round(400 * Math.pow(3.2, rarity)),
+  growth: 1.18,
+  tiers: [
+    { name: 'I', weight: 50, k: 1 },
+    { name: 'II', weight: 30, k: 2 },
+    { name: 'III', weight: 14, k: 3.2 },
+    { name: 'IV', weight: 5, k: 4.6 },
+    { name: 'V', weight: 1, k: 7 },
+  ],
+  perks: [
+    { id: 'dmg', name: 'Sharpened', desc: 'Damage', base: 0.06, color: '#ff5a5a' },
+    { id: 'crit', name: 'Keen', desc: 'Crit chance', base: 0.02, color: '#ffd21f' },
+    { id: 'boss', name: 'Kingslayer', desc: 'Boss Damage', base: 0.1, color: '#ff8a1a' },
+    { id: 'cash', name: 'Greedy', desc: 'Dungeon Cash', base: 0.08, color: '#3fcf5a' },
+    { id: 'ore', name: 'Prospector', desc: 'Extra ore chance', base: 0.03, color: '#5fd2ff' },
+  ],
 }

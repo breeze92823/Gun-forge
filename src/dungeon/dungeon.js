@@ -1,17 +1,17 @@
 import { Box3, CylinderGeometry, DodecahedronGeometry, Group, Mesh, MeshStandardMaterial, OctahedronGeometry, Ray, Vector3 } from 'three'
-import { DUNGEON, ORES } from '../config.js'
+import { DUNGEON, ORES, TUTORIAL_DONE } from '../config.js'
 import { player, resetPlayer } from '../player.js'
 import { getYaw, syncYawToPlayer } from '../camera.js'
 import { getMode, isFirstPerson, setMode } from '../modes.js'
 import { isLocked } from '../input.js'
 import { segmentClear } from '../physics.js'
-import { addCash, addOre, addXp, set, state, tutorialReached, unlockStage } from '../state.js'
+import { addCash, addOre, addXp, bagSize, set, state, track, tutorialReached, unlockStage } from '../state.js'
 import { STEP } from '../tutorial.js'
 import { label } from '../propkit.js'
 import { beamMaterial } from '../fx/shaders.js'
 import { burst } from '../fx/particles.js'
 import { addSpot } from '../hub/interact.js'
-import { cashMult, maxHp, shotDamage } from '../meta/bonus.js'
+import { cashMult, critChance, extraOreChance, maxHp, shotDamage } from '../meta/bonus.js'
 import * as hud from '../hud/hud.js'
 import * as sfx from '../audio/sfx.js'
 import * as dsfx from './dsfx.js'
@@ -20,21 +20,27 @@ import { LANE_END, buildArena, isBossStage, toWorld, zoneAt, zoneBack, zoneFace,
 import { HEIGHT, RADIUS, makeEnemy } from './enemy.js'
 import { drawShot, installWeapon, updateWeapon } from './weapon.js'
 import { makeSign } from './sign.js'
+import { openDeathScreen } from '../platform/death.js'
+import { hint, power, wallGate, watchReady } from './progress.js'
+import { bossBar, bossIntro, createPreview, createShelf, crownPop, themeIsNew, zoneReveal } from './showcase.js'
 
 // The dungeon: walk into the hub's DUNGEON gate to fight in a lane of DUNGEON.zones stages.
-//  - The lane (arena.js) is built once, far from the hub; entering teleports the player to the
-//    yard of their highest unlocked stage, in first person, with the dungeon HUD.
+//  - The lane (arena.js) is built once, far from the hub; entering always teleports the player to
+//    the yard of Stage 1, in first person, with the dungeon HUD (cleared rooms are walked through).
 //  - The zone the player stands in is the live stage: its enemies walk out of the glowing room
 //    and chase the player; in melee range they swing. HP regenerates after a quiet spell; at 0
-//    the player is knocked back to the lobby. Walking into another zone swaps the wave.
-//  - The gun auto-fires while the crosshair is on an enemy (touch and mouse alike); holding the
-//    mouse button (pointer locked) fires anyway. Magazine + reload. Shots can crit.
+//    the death screen opens (platform/death.js): Respawn = back to the lobby, or revive for an ad.
+//    Walking into another zone swaps the wave.
+//  - The gun fires only while the player holds the mouse button on the game view, or the touch
+//    FIRE button. Magazine + reload. Shots can crit.
 //  - Every kill bursts the enemy into bricks (juice.js) and drops an ore (the last kill of a wave
 //    drops the stage's best; bosses drop two of it plus one of the next tier). E collects every
 //    ore in reach. Kills chain into streaks (DOUBLE KILL...).
 //  - Killing the wave clears the stage: the room turns green, Cash + XP, the next stage unlocks
 //    (first clear: the room becomes passable into the next zone) and the exit portal opens.
 //    The wave returns after DUNGEON.respawn s to farm again. Every bossEvery-th stage is a boss.
+//  - Each yard has a gold Win pad: once that stage is cleared (this visit), E claims its bonus Cash
+//    and returns to the lobby.
 // The tutorial (tutorial.js) advances on entering, clearing, collecting and leaving by the portal.
 const E = DUNGEON.enemy
 const G = DUNGEON.gun
@@ -47,6 +53,10 @@ const bossScale = (k) => DUNGEON.bossScale + (k / DUNGEON.bossEvery - 1) * 0.08
 
 export function createDungeon(scene, { gate }) {
   const arena = buildArena(scene)
+  const preview = createPreview(scene)
+  const shelf = createShelf(scene, gate)
+  const revealed = new Set() // themes whose title card played this visit
+  let bossSlow = 0 // s of slow-motion debris after a boss kill
   installWeapon(scene)
   juice.installJuice(scene)
 
@@ -57,7 +67,9 @@ export function createDungeon(scene, { gate }) {
   let killed = 0
   let phase = 'fight' // 'fight' | 'cleared' | 'ko'
   const timers = new Map() // zone -> s until its cleared wave respawns
-  let koT = 0
+  const won = new Set() // zones cleared this visit: their Win pad can be claimed
+  let death = null // the open death screen
+  let shield = 0 // s without damage after a revive
   let hpMax = DUNGEON.player.hp
   let hp = hpMax
   let sinceHit = 99
@@ -79,23 +91,41 @@ export function createDungeon(scene, { gate }) {
     objective.sub = sub
   }
 
-  // Mouse: holding the button while the pointer is locked fires (the first click only locks).
+  // Shooting is manual: hold the mouse button on the game view (pointer locked or not), or hold the
+  // touch FIRE button. Nothing fires by itself.
   window.addEventListener('pointerdown', (e) => {
-    if (active && e.button === 0 && e.pointerType === 'mouse' && isLocked()) held = true
+    if (active && e.button === 0 && e.pointerType === 'mouse' && (isLocked() || e.target?.tagName === 'CANVAS')) held = true
   })
-  window.addEventListener('pointerup', (e) => e.button === 0 && (held = false))
+  window.addEventListener('pointerup', (e) => e.pointerType === 'mouse' && e.button === 0 && (held = false))
   window.addEventListener('blur', () => (held = false))
+  const fireBtn = makeFireButton((on) => (held = active && on))
 
   // --- Hub gate: "STAGE N" on the curtain, walk in to enter ----------------------------
   const gateSign = makeSign(13, 6.5)
   gateSign.mesh.position.set(gate.x - 0.15, 6.6, gate.z)
   gateSign.mesh.rotation.y = -Math.PI / 2
   scene.add(gateSign.mesh)
-  const drawGate = () =>
+  // The gate also shows how close you are: a power meter, or the rebirth gate's level ring.
+  const drawGate = () => {
+    const gate = wallGate()
+    const pw = power(state.stage)
+    const pct = Math.floor(pw.pct * 100)
     gateSign.draw([
-      { text: `STAGE ${state.stage}`, size: 0.32, y: 0.42, color: '#ffffff', outline: '#7a1aa8', alpha: 0.85 },
-      { text: `Suggested Damage: ${hud.formatNum(DUNGEON.suggested(state.stage))}`, size: 0.12, y: 0.68, color: '#ffe3ff', outline: '#5a0f80', alpha: 0.85 },
+      { text: `STAGE ${state.stage}`, size: 0.28, y: 0.26, color: '#ffffff', outline: '#7a1aa8', alpha: 0.85 },
+      { text: `Suggested Damage: ${hud.formatNum(pw.need)}`, size: 0.1, y: 0.49, color: '#ffe3ff', outline: '#5a0f80', alpha: 0.85 },
+      ...(gate
+        ? [
+            { bar: gate.level / gate.levelNeed, y: 0.7, w: 0.72, h: 0.14, color: '#c77dff', alpha: 0.95 },
+            { text: `Rebirth ${gate.need} opens Stage ${gate.stage}  ·  Lv ${gate.level}/${gate.levelNeed}`, size: 0.075, y: 0.7, color: '#ffffff', outline: '#3a0a5a' },
+            { text: hint(), size: 0.085, y: 0.89, color: '#f0d0ff', outline: '#3a0a5a', alpha: 0.9 },
+          ]
+        : [
+            { bar: pw.pct, y: 0.7, w: 0.72, h: 0.14, color: pw.pct >= 1 ? '#7dff5a' : '#ffd21f', alpha: 0.95 },
+            { text: `You ⚔ ${hud.formatNum(pw.have)}  ·  ${pct}%`, size: 0.09, y: 0.7, color: '#ffffff', outline: '#10142b' },
+            { text: pw.pct >= 1 ? 'READY! Walk in to fight' : hint(), size: 0.085, y: 0.89, color: pw.pct >= 1 ? '#7dff5a' : '#ffe3ff', outline: '#10142b', alpha: 0.9 },
+          ]),
     ])
+  }
   const hubReturn = { x: gate.x - 9, y: 0.2, z: gate.z }
 
   // --- Ores on the ground -----------------------------------------------------------------
@@ -110,6 +140,28 @@ export function createDungeon(scene, { gate }) {
     enabled: () => active && portalOpen && phase !== 'ko',
     action: () => leave('portal'),
   })
+
+  const winCash = (k) => Math.max(1, Math.round(DUNGEON.cash(k) * DUNGEON.winPad.share * cashMult()))
+  // E collects ores first (leaving would lose them), unless the backpack can't take any more.
+  const winSpot = addSpot({
+    x: 0, y: 0, z: 0, radius: 2.4, fixed: true,
+    text: () => (won.has(stage) ? `Claim +${hud.formatNum(winCash(stage))} Cash` : `Clear the stage: +${hud.formatNum(winCash(stage))} Cash`),
+    enabled: () => active && phase !== 'ko' && (nearestOre(3.4) === null || state.ores.length >= bagSize()),
+    action: () => claimWin(),
+  })
+  function claimWin() {
+    if (!won.has(stage)) {
+      sfx.denied()
+      hud.toast(`Clear Stage ${stage} to claim this Win pad!`, 'bad')
+      return
+    }
+    won.delete(stage)
+    const cash = winCash(stage)
+    addCash(cash)
+    sfx.claim()
+    hud.toast(`+${hud.formatNum(cash)} Cash from the Win pad!`, 'good')
+    leave('portal')
+  }
 
   const oreGeo = new DodecahedronGeometry(0.6, 0)
   const shardGeo = new OctahedronGeometry(0.2, 0)
@@ -274,6 +326,7 @@ export function createDungeon(scene, { gate }) {
 
   // --- Waves ----------------------------------------------------------------------------
   function disposeEnemies() {
+    bossBar.hide()
     for (const e of enemies) e.dispose()
     enemies = []
   }
@@ -300,7 +353,9 @@ export function createDungeon(scene, { gate }) {
       const p = enemies[0].group.position
       dsfx.bossRoar(p.x, p.z)
       juice.shake(0.45)
-      juice.callout('BOSS FIGHT!', `${stageName(stage)}`, 4)
+      juice.punch(6)
+      bossIntro(stage)
+      bossBar.show(stageName(stage))
       hud.setEnemyCounter('0/1 Boss')
     } else hud.setEnemyCounter(`${killed}/${total} ${total === 1 ? 'Enemy' : 'Enemies'}`)
   }
@@ -310,6 +365,16 @@ export function createDungeon(scene, { gate }) {
     disposeEnemies()
     stage = k
     arena.showAround(k)
+    // First time in a new theme: its title card.
+    const theme = Math.floor((k - 1) / 5)
+    if (k > 1 && state.tutorial >= TUTORIAL_DONE && !revealed.has(theme) && themeIsNew(k)) {
+      revealed.add(theme)
+      zoneReveal(theme)
+      dsfx.unlocked()
+    }
+    const pad = arena.winPadAt(k)
+    winSpot.x = pad.x
+    winSpot.z = pad.z
     if ((timers.get(k) ?? 0) > 0) {
       phase = 'cleared'
       arena.setRoom(k, 'clear')
@@ -331,6 +396,8 @@ export function createDungeon(scene, { gate }) {
     held = false
     streak = 0
     clearOres()
+    won.clear()
+    revealed.clear()
     portalOpen = false
     arena.setPortal(false)
     arena.setLock(state.stage)
@@ -339,19 +406,24 @@ export function createDungeon(scene, { gate }) {
     resetPlayer({ x: O.x, y: 0.2, z: O.z + zoneFront(stage) - DUNGEON.spawnBack }, Math.PI)
     syncYawToPlayer()
     hud.setDungeonHud(true)
+    fireBtn.show(true)
     goZone(stage)
     sfx.portalWhoosh()
     tutorialReached(STEP.gate + 1)
   }
 
   function leave(how) {
-    if (!active) return
+    // Dead players leave through the death screen only (its Respawn waits for Boxity's countdown).
+    if (!active || (phase === 'ko' && how === 'back')) return
+    death?.close()
+    death = null
     active = false
     held = false
     disposeEnemies()
     clearOres()
     arena.setPortal(false)
     hud.setDungeonHud(false)
+    fireBtn.show(false)
     hud.setEnemyCounter(null)
     setObj(null)
     setMode(prevMode)
@@ -365,6 +437,8 @@ export function createDungeon(scene, { gate }) {
   function cleared() {
     phase = 'cleared'
     timers.set(stage, DUNGEON.respawn)
+    won.add(stage)
+    track('clear')
     arena.setRoom(stage, 'clear')
     portalOpen = true
     arena.setPortal(true, stage)
@@ -375,9 +449,17 @@ export function createDungeon(scene, { gate }) {
     addCash(cash)
     const p = player.position
     hud.popWorld(p.x, p.y + 2.6, p.z - 3, `+${hud.formatNum(cash)} Cash`, 'cash', 1.6)
-    const fresh = stage === state.stage && stage < N && unlockStage(stage + 1)
+    // Every 5 stages a rebirth gate: the next stage opens only with enough rebirths (DUNGEON.rebirthGate).
+    const need = stage < N ? DUNGEON.rebirthGate(stage + 1) : 0
+    const gated = stage === state.stage && stage < N && state.rebirths < need
+    const fresh = !gated && stage === state.stage && stage < N && unlockStage(stage + 1)
     hud.setEnemyCounter(null)
-    if (fresh) {
+    if (gated) {
+      setObj(`Stage ${stage + 1} needs Rebirth ${need}`, 'Level up, then Rebirth to go further')
+      setTimeout(() => {
+        if (active) juice.callout('REBIRTH GATE', `Stage ${stage + 1} opens at Rebirth ${need}`, 3)
+      }, 900)
+    } else if (fresh) {
       arena.setLock(state.stage)
       setObj('Next stage unlocked!', `Walk through the green wall to Stage ${stage + 1}`)
       setTimeout(() => {
@@ -392,7 +474,7 @@ export function createDungeon(scene, { gate }) {
 
   // --- Combat ---------------------------------------------------------------------------
   function hurtPlayer(n) {
-    if (phase === 'ko') return
+    if (phase === 'ko' || shield > 0) return
     hp = Math.max(0, hp - n)
     sinceHit = 0
     hud.hurtFlash()
@@ -400,10 +482,39 @@ export function createDungeon(scene, { gate }) {
     juice.shake(Math.min(0.5, 0.15 + (n / hpMax) * 0.8))
     if (hp <= 0) {
       phase = 'ko'
-      koT = 1.6
       held = false
-      hud.toast('You were knocked out! Upgrade your damage and try again.', 'bad', 3)
+      death = openDeathScreen({ onRespawn: () => leave('ko'), onRevive: revive, ...nearMiss() })
     }
+  }
+
+  // What the death screen says: how much of the boss / wave was left, and one tip.
+  function nearMiss() {
+    const alive = enemies.filter((e) => e.alive)
+    const boss = alive.find((e) => e.boss)
+    let left
+    let headline
+    if (boss) {
+      left = boss.hp / boss.maxHp
+      headline = `The ${stageName(stage)} had ${Math.max(1, Math.ceil(left * 100))}% HP left!`
+    } else {
+      const full = total * DUNGEON.suggested(stage) * DUNGEON.hpShots
+      left = full > 0 ? alive.reduce((n, e) => n + e.hp, 0) / full : 0
+      headline = `Only ${alive.length} of ${total} ${total === 1 ? 'enemy' : 'enemies'} left (${Math.max(1, Math.ceil(left * 100))}% HP)!`
+    }
+    const pw = power(stage)
+    const tip = pw.pct >= 1 ? 'You have the damage: keep moving and keep firing!' : `Your damage: ${pw.pct < 0.01 ? 'under 1' : Math.floor(pw.pct * 100)}% of the suggested. ${hint(stage)}.`
+    return { headline, left, tip }
+  }
+
+  // An ad revive: full HP at this zone's entrance, the wave as it was.
+  function revive() {
+    death = null
+    if (!active) return
+    phase = 'fight'
+    hp = hpMax
+    sinceHit = 99
+    shield = 3
+    respawnInside()
   }
 
   function kill(e) {
@@ -415,6 +526,8 @@ export function createDungeon(scene, { gate }) {
     streak = sinceKill < 2.5 ? streak + 1 : 1
     sinceKill = 0
     set('kills', { ...state.kills, [stage]: (state.kills[stage] ?? 0) + 1 })
+    track('kill')
+    if (e.boss) track('boss')
     // The burst: bricks, a ring, sparks, a puff, coins.
     const s = e.scale
     const dx = p.x - player.position.x
@@ -432,6 +545,9 @@ export function createDungeon(scene, { gate }) {
     if (e.boss) {
       juice.flash('#ffd21f')
       juice.callout('BOSS DEFEATED!', lastName, 5)
+      bossBar.hide()
+      bossSlow = 1.2
+      crownPop(scene, p.x, HEIGHT * s + 0.5, p.z)
     } else if (juice.streak(streak)) dsfx.streakSting(streak)
     if (addXp(DUNGEON.xp(stage) * (e.boss ? 3 : 1))) {
       sfx.levelUp()
@@ -450,6 +566,8 @@ export function createDungeon(scene, { gate }) {
       const [a, b] = DUNGEON.oreOdds
       dropOre(best - (r < a ? 0 : r < a + b ? 1 : 2), p.x, y, p.z)
     }
+    // Enchant (Prospector): a chance of one more ore of the stage's best tier.
+    if (Math.random() < extraOreChance()) dropOre(best, p.x, y, p.z)
     if (killed >= total) cleared()
     else hud.setEnemyCounter(`${killed}/${total} Enemies`)
   }
@@ -492,9 +610,15 @@ export function createDungeon(scene, { gate }) {
     if (!isFirstPerson()) player.facing = getYaw() + Math.PI // the avatar turns to shoot
     if (target) {
       drawShot(bestP, state.equipped)
-      const crit = Math.random() < DUNGEON.crit.chance
+      const crit = Math.random() < critChance()
       const dmg = Math.round(shotDamage('fight', !!target.boss) * (crit ? DUNGEON.crit.mult : 1))
       target.setHp(target.hp - dmg)
+      if (target.boss && bossBar.set(target.hp / target.maxHp)) {
+        // Into the next third: a roar and a jolt.
+        dsfx.bossRoar(target.group.position.x, target.group.position.z)
+        juice.shake(0.4)
+        juice.flash('#ff3b5a')
+      }
       target.flash = 1
       target.knock = 1
       target.squash = 1
@@ -598,23 +722,40 @@ export function createDungeon(scene, { gate }) {
   // --- Signs ------------------------------------------------------------------------------
   function drawSigns() {
     const fmt = hud.formatNum
+    const gate = wallGate()
     for (const k of [stage - 1, stage, stage + 1]) {
       const s = arena.signFor(k, stage)
       if (!s) continue
       const boss = isBossStage(k)
       const head = boss ? [{ text: 'Boss Fight', size: 0.12, y: 0.13, color: '#ff3b5a', outline: '#3a0610', alpha: 0.9 }] : []
-      if (k === stage && phase === 'cleared') {
+      if (gate && k === state.stage) {
+        // The rebirth gate: a sealed milestone with the level ring towards the next rebirth.
+        s.draw([
+          { text: 'REBIRTH GATE', size: 0.17, y: 0.14, color: '#e6b8ff', outline: '#3a0a5a', alpha: 0.95 },
+          { text: `Rebirth ${gate.need} opens Stages ${gate.stage}–${gate.last}`, size: 0.075, y: 0.31, color: '#ffffff', outline: '#3a0a5a', alpha: 0.95 },
+          { ring: gate.level / gate.levelNeed, y: 0.56, r: 0.13, color: gate.ready ? '#7dff5a' : '#c77dff', alpha: 0.95 },
+          { text: gate.ready ? 'READY' : `Lv ${gate.level}/${gate.levelNeed}`, size: 0.06, y: 0.56, color: '#ffffff', outline: '#3a0a5a' },
+          { text: `You: Rebirth ${state.rebirths}/${gate.need}  ·  ${hint()}`, size: 0.065, y: 0.78, color: '#f0d0ff', outline: '#3a0a5a', alpha: 0.95 },
+        ])
+      } else if (k === stage && phase === 'cleared') {
         s.draw([
           { text: 'CLEAR', size: 0.34, y: 0.3, color: '#7dff5a', outline: '#0c3a10', alpha: 0.95 },
           { text: `Suggested: ⚔ ${fmt(DUNGEON.suggested(Math.min(N, k + 1)))}`, size: 0.11, y: 0.56, color: '#5a8cff', outline: '#0c1a4a', alpha: 0.95 },
           { text: `Respawning in ${Math.ceil(timers.get(k) ?? 0)}s`, size: 0.09, y: 0.74, color: '#ffffff', outline: '#0c3a10', alpha: 0.9 },
         ])
       } else if (k === stage || k >= state.stage) {
+        // Live or locked: the power meter shows how close your damage is to the suggested one.
+        const pw = power(k)
+        const ok = pw.pct >= 1
         s.draw([
           ...head,
-          { text: `STAGE ${k}`, size: 0.3, y: 0.38, color: '#ffffff', outline: '#8a0a14', alpha: k === stage ? 0.75 : 0.6 },
-          { text: `Suggested: ⚔ ${fmt(DUNGEON.suggested(k))}`, size: 0.1, y: 0.62, color: '#ffd0d4', outline: '#6a0810', alpha: 0.8 },
-          ...(k > state.stage ? [{ text: 'LOCKED', size: 0.09, y: 0.78, color: '#ffffff', outline: '#3a0610', alpha: 0.8 }] : []),
+          { text: `STAGE ${k}`, size: 0.26, y: 0.32, color: '#ffffff', outline: '#8a0a14', alpha: k === stage ? 0.75 : 0.6 },
+          { text: `Suggested: ⚔ ${fmt(pw.need)}`, size: 0.085, y: 0.5, color: '#ffd0d4', outline: '#6a0810', alpha: 0.8 },
+          { bar: pw.pct, y: 0.63, w: 0.62, h: 0.08, color: ok ? '#7dff5a' : '#ffd21f', alpha: 0.9 },
+          { text: `You ⚔ ${fmt(pw.have)}  ·  ${Math.floor(pw.pct * 100)}%`, size: 0.055, y: 0.63, color: '#ffffff', outline: '#10142b' },
+          k > state.stage
+            ? { text: 'LOCKED', size: 0.08, y: 0.79, color: '#ffffff', outline: '#3a0610', alpha: 0.8 }
+            : { text: ok ? 'READY!' : hint(k), size: ok ? 0.08 : 0.06, y: 0.79, color: ok ? '#7dff5a' : '#ffffff', outline: '#3a0610', alpha: 0.9 },
         ])
       } else {
         s.draw([
@@ -623,6 +764,7 @@ export function createDungeon(scene, { gate }) {
         ])
       }
     }
+    for (let k = Math.max(1, stage - 1); k <= Math.min(N, stage + 3); k++) arena.setWinPad(k, fmt(winCash(k)), won.has(k))
     // Rooms near the player: green once passable (or this zone's wave is down), else red.
     for (let k = Math.max(1, stage - 1); k <= Math.min(N, stage + 3); k++) {
       if (k === stage) arena.setRoom(k, phase === 'cleared' ? 'clear' : 'live')
@@ -632,13 +774,21 @@ export function createDungeon(scene, { gate }) {
 
   // --- Frame ---------------------------------------------------------------------------
   function update(dt, t, camera) {
-    juice.updateJuice(dt)
+    bossSlow = Math.max(0, bossSlow - dt)
+    juice.updateJuice(bossSlow > 0 ? dt * 0.3 : dt) // a beaten boss's bricks hang in slow motion
+    preview.update(dt, active)
+    shelf.update(dt, t)
+    watchReady((s) => {
+      dsfx.unlocked()
+      if (active) juice.callout('READY!', `Your damage can take Stage ${s}`, 3)
+      else hud.toast(`Ready for Stage ${s}! Head into the Dungeon`, 'good', 3.2)
+    })
     if (!active) {
       drawGate()
       updateWeapon(dt, camera, false, state.equipped, 0)
       entryCooldown = Math.max(0, entryCooldown - dt)
       const p = player.position
-      if (entryCooldown <= 0 && p.x > gate.x + 0.35 && Math.abs(p.z - gate.z) < gate.halfWidth - 0.6 && p.y < 2) enter(state.stage)
+      if (entryCooldown <= 0 && p.x > gate.x + 0.35 && Math.abs(p.z - gate.z) < gate.halfWidth - 0.6 && p.y < 2) enter(1)
       return
     }
     arena.update(dt, t)
@@ -665,10 +815,7 @@ export function createDungeon(scene, { gate }) {
     sinceHit += dt
     sinceKill += dt
     if (phase !== 'ko' && sinceHit > DUNGEON.player.regenDelay) hp = Math.min(hpMax, hp + DUNGEON.player.regen * (hpMax / DUNGEON.player.hp) * dt)
-    if (phase === 'ko') {
-      koT -= dt
-      if (koT <= 0) return leave('ko')
-    }
+    shield = Math.max(0, shield - dt)
 
     // The gun.
     cooldown -= dt
@@ -678,11 +825,11 @@ export function createDungeon(scene, { gate }) {
       if (reloadT <= 0) ammo = G.magazine
     }
     const target = phase === 'ko' ? null : aimed(camera)
-    if ((target || held) && phase !== 'ko' && cooldown <= 0 && reloadT <= 0) {
+    if (held && phase !== 'ko' && cooldown <= 0 && reloadT <= 0) {
       if (ammo > 0) shoot(target)
       else startReload()
     }
-    if (!target && !held && idleT > 2.5 && ammo < G.magazine) startReload() // top up when quiet
+    if (!held && idleT > 2.5 && ammo < G.magazine) startReload() // top up when quiet
     const speed = Math.hypot(player.velocity.x, player.velocity.z)
     updateWeapon(dt, camera, true, state.equipped, speed)
 
@@ -697,6 +844,7 @@ export function createDungeon(scene, { gate }) {
 
   // R / the respawn button inside the dungeon: back to this zone's entrance.
   function respawnInside() {
+    if (phase === 'ko') return death?.press()
     resetPlayer({ x: O.x, y: 0.2, z: O.z + zoneFront(stage) - DUNGEON.spawnBack }, Math.PI)
     syncYawToPlayer()
   }
@@ -719,6 +867,8 @@ export function createDungeon(scene, { gate }) {
     leave,
     update,
     respawnInside,
+    // Boxity's "Reset Character": always instant, even while dead.
+    reset: () => (phase === 'ko' ? leave('ko') : respawnInside()),
     // What the tutorial guide points at in here.
     guideCtx: () => {
       const o = active ? nearestOre() : null
@@ -726,5 +876,41 @@ export function createDungeon(scene, { gate }) {
     },
     // Footsteps in the lane: the tile path is brick, the rest sand.
     surfaceAt: (x) => (Math.abs(x - O.x) < 5.6 ? 'brick' : 'grass'),
+  }
+}
+
+// The touch FIRE button (only on touch layouts, only in the dungeon): hold to shoot.
+function makeFireButton(onHold) {
+  const style = document.createElement('style')
+  style.textContent = `
+.dgn-fire { position: fixed; right: calc(env(safe-area-inset-right) + 24vmin); bottom: calc(env(safe-area-inset-bottom) + 26vmin); width: clamp(64px, 17vmin, 104px); height: clamp(64px, 17vmin, 104px); border-radius: 50%; border: 4px solid #10142b; background: radial-gradient(circle at 40% 35%, #ff6a7a, #d4142e); color: #fff; font: 700 clamp(14px, 3.6vmin, 20px) Fredoka, sans-serif; z-index: 30; display: none; touch-action: none; user-select: none; -webkit-user-select: none; box-shadow: 0 4px 0 #10142b; }
+body.touch-ui .dgn-fire.on { display: block; }
+.dgn-fire.down { transform: translateY(3px) scale(0.95); box-shadow: 0 1px 0 #10142b; }`
+  document.head.appendChild(style)
+  const b = document.createElement('button')
+  b.type = 'button'
+  b.className = 'dgn-fire outline'
+  b.textContent = 'FIRE'
+  document.body.appendChild(b)
+  const set = (on) => {
+    b.classList.toggle('down', on)
+    onHold(on)
+  }
+  b.addEventListener('pointerdown', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    try {
+      b.setPointerCapture(e.pointerId)
+    } catch {
+      // Ignore.
+    }
+    set(true)
+  })
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) b.addEventListener(ev, () => set(false))
+  return {
+    show(on) {
+      b.classList.toggle('on', on)
+      if (!on) set(false)
+    },
   }
 }

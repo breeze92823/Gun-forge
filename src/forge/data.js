@@ -134,7 +134,7 @@ export function finish(gun, quality, flawless) {
 }
 
 // The save form (no roll-only fields).
-export const saved = ({ id, t, r, o, n, m, q, v, s, l }) => ({ id, t, r, o, n, m, q, v, s, l })
+export const saved = ({ id, t, r, o, n, m, q, v, s, l, u, e, ec }) => ({ id, t, r, o, n, m, q, v, s, l, ...(u ? { u } : {}), ...(e?.length ? { e } : {}), ...(ec ? { ec } : {}) })
 
 export const isForgedId = (id) => typeof id === 'string' && id.startsWith('f-')
 export const oreValue = (id) => FORGE.oreValue[id] ?? 1

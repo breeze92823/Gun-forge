@@ -290,8 +290,61 @@ export function buildArena(scene) {
   }
   setPortal(false)
 
+  // --- Win pads: one per zone (gold with a beam once armed, grey until then) ---
+  const W = DUNGEON.winPad
+  const baseGeo = new CylinderGeometry(1.8, 2, 0.3, 28)
+  const discGeo = new CircleGeometry(1.65, 40).rotateX(-Math.PI / 2)
+  const rayGeo = new CylinderGeometry(1.6, 1.6, 5, 28, 1, true)
+  const looks = {
+    ready: { base: smooth('#ffb41f'), disc: ringMaterial('#ffe45a', 2.2, 1.4) },
+    idle: { base: smooth('#6a7188'), disc: ringMaterial('#c9d2ee', 1.2, 0.7) },
+  }
+  const rayMat = beamMaterial('#ffd84a', 1.6, 0.5)
+  const winPads = []
+  for (let k = 1; k <= N; k++) {
+    const g = new Group()
+    g.position.set(O.x + W.x, 0, O.z + zoneFace(k) + W.front)
+    const base = new Mesh(baseGeo, looks.idle.base)
+    base.position.y = 0.15
+    base.receiveShadow = true
+    const disc = new Mesh(discGeo, looks.idle.disc)
+    disc.position.y = 0.32
+    const ray = new Mesh(rayGeo, rayMat)
+    ray.position.y = 2.8
+    ray.visible = false
+    g.add(base, disc, ray)
+    g.visible = false
+    scene.add(g)
+    winPads.push({ g, base, disc, ray, tag: null, key: '' })
+  }
+  // The floating text and look of zone k's pad (repainted only when it changes).
+  const setWinPad = (k, amount, ready) => {
+    const p = winPads[k - 1]
+    if (!p) return
+    const key = `${amount}|${ready}`
+    if (p.key === key) return
+    p.key = key
+    const look = ready ? looks.ready : looks.idle
+    p.base.material = look.base
+    p.disc.material = look.disc
+    p.ray.visible = ready
+    if (p.tag) {
+      p.tag.removeFromParent()
+      p.tag.material.map.dispose()
+      p.tag.material.dispose()
+    }
+    p.tag = label(`WIN PAD
++${amount} Cash`, 1.7, { color: ready ? '#ffe45a' : '#ffffff', outline: '#10142b' })
+    p.tag.position.y = 3.4
+    p.tag.renderOrder = 3 // over the glowing room, which would otherwise tint it
+    p.g.add(p.tag)
+  }
+
   return {
     portal: portalAt,
+    setWinPad,
+    // World position of zone k's pad.
+    winPadAt: (k) => winPads[k - 1].g.position,
     setPortal,
     setRoom,
     setLock,
@@ -299,6 +352,7 @@ export function buildArena(scene) {
     // Rooms near zone k are drawn (one behind, three ahead).
     showAround(k) {
       rooms.forEach((r, i) => (r.g.visible = i + 1 >= k - 1 && i + 1 <= k + 3))
+      winPads.forEach((p, i) => (p.g.visible = rooms[i].g.visible))
     },
     update(dt, t) {
       beam.rotation.y = t * 0.6

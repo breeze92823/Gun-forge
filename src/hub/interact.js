@@ -5,7 +5,8 @@ import * as sfx from '../audio/sfx.js'
 
 // Proximity prompts: register a spot with a radius and an action. The nearest spot
 // the player stands in shows a prompt anchored above it (key badge + text pill,
-// projected from 3D every frame). E (or tapping the prompt) triggers it.
+// projected from 3D every frame). E (or tapping the prompt) triggers it. A `fixed` spot's prompt stays
+// in the lower middle of the screen instead: for floor pads, which you stand on top of in first person.
 const spots = []
 let active = null
 let el = null
@@ -13,8 +14,8 @@ let keyEl = null
 let textEl = null
 const v = new Vector3()
 
-export function addSpot({ x, y = 0, z, radius = 4, text, key = 'E', action, height = 2.2, enabled = () => true }) {
-  const s = { x, y, z, radius, text, key, action, height, enabled }
+export function addSpot({ x, y = 0, z, radius = 4, text, key = 'E', action, height = 2.2, fixed = false, enabled = () => true }) {
+  const s = { x, y, z, radius, text, key, action, height, fixed, enabled }
   spots.push(s)
   return s
 }
@@ -60,7 +61,8 @@ export function updateInteract(camera) {
   const text = typeof active.text === 'function' ? active.text() : active.text
   if (textEl.textContent !== text) textEl.textContent = text
   if (keyEl.textContent !== active.key) keyEl.textContent = active.key
-  v.set(active.x, active.y + active.height, active.z).project(camera)
+  if (active.fixed) v.set(0, -0.28, 0)
+  else v.set(active.x, active.y + active.height, active.z).project(camera)
   if (v.z > 1) {
     el.style.opacity = '0'
     return

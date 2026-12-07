@@ -21,6 +21,8 @@ const fresh = () => ({
   dailyLocal: { day: 0, last: -1, claimed: [] }, // Daily Rewards without a server (shop/daily.js)
   forged: [], // guns made at the Forge (forge/data.js: { id 'f-…', t, r, o, n, m, q, v, s, l })
   lastSpin: 0, // ms timestamp of the last free spin
+  playtime: 0, // s played with the game visible (leaderboard)
+  forges: 0, // guns ever made at the Forge (leaderboard)
   stage: 1, // highest dungeon stage unlocked
   tutorial: 0, // tutorial steps completed (TUTORIAL_DONE = finished)
   // --- meta/ systems ---
@@ -47,6 +49,9 @@ const fresh = () => ({
   lastSeen: 0, // epoch ms (minute precision) of the last save: offline training
   spinDeal: -1, // UTC day the Lucky Wheel's daily deal was used
   adventLocal: { year: 0, opened: [], gifts: [] }, // Advent Calendar without a server (guests)
+  // Quests (meta/quests.js): d/w = the UTC day / week the counters belong to, dn/wn = counters per
+  // kind, dc = daily quests claimed (indexes; 9 = the all-done bonus), ws = weekly steps claimed.
+  quests: { d: '', dn: {}, dc: [], w: '', wn: {}, ws: 0 },
 })
 export const state = fresh()
 
@@ -78,6 +83,9 @@ export function snapshot() {
     boosts: { ...state.boosts },
     dailyLocal: { ...state.dailyLocal, claimed: [...state.dailyLocal.claimed] },
     lastSpin: state.lastSpin,
+    // Minute precision, so an idle player is not re-saved every few seconds.
+    playtime: Math.floor(state.playtime / 60) * 60,
+    forges: state.forges,
     stage: state.stage,
     tutorial: state.tutorial,
     items: { ...state.items },
@@ -103,6 +111,7 @@ export function snapshot() {
     // Minute precision, so an idle player is not re-saved every few seconds.
     lastSeen: Math.floor(Date.now() / 60000) * 60000,
     spinDeal: state.spinDeal,
+    quests: { ...state.quests, dn: { ...state.quests.dn }, dc: [...state.quests.dc], wn: { ...state.quests.wn } },
     adventLocal: { ...state.adventLocal, opened: [...state.adventLocal.opened], gifts: [...state.adventLocal.gifts] },
   }
 }
@@ -124,6 +133,23 @@ function petsFrom(list) {
   return list.filter((p) => p && typeof p.id === 'string' && typeof p.k === 'string' && !seen.has(p.id) && seen.add(p.id)).map((p) => ({ id: p.id, k: p.k, e: p.e === true, l: p.l === true }))
 }
 // Forged guns from a save: well-formed entries only, unique ids.
+// Workshop level (u), Enchant perks (e: [{ k: perk id, v: value, t: tier }]) and Enchant rolls
+// (ec) of a forged gun: only present once used, so older saves stay the same shape.
+export function gunExtras(g) {
+  const out = {}
+  const u = Math.floor(num(g?.u, 0))
+  if (u > 0) out.u = Math.min(100, u)
+  if (Array.isArray(g?.e) && g.e.length) {
+    out.e = g.e
+      .filter((p) => p && typeof p.k === 'string' && Number.isFinite(p.v))
+      .slice(0, 4)
+      .map((p) => ({ k: p.k, v: Math.max(0, Math.min(10, p.v)), t: Math.max(0, Math.min(9, Math.floor(num(p.t, 0)))) }))
+  }
+  const ec = Math.floor(num(g?.ec, 0))
+  if (ec > 0) out.ec = Math.min(1e6, ec)
+  return out
+}
+
 function forgedFrom(list) {
   if (!Array.isArray(list)) return []
   const seen = new Set()
@@ -142,6 +168,7 @@ function forgedFrom(list) {
       v: Math.max(0, num(g.v, 0)),
       s: Math.floor(num(g.s, 1)),
       l: g.l === true,
+      ...gunExtras(g),
     })
   }
   return out
@@ -172,6 +199,9 @@ export function hydrate(doc) {
   const forgedGun = state.forged.some((g) => g.id === gun)
   state.equipped = gun === 'starter' || (gun === HUB.freeGun.gun && state.freeGun) || state.owned[gun] || forgedGun ? gun : 'starter'
   state.lastSpin = num(d.lastSpin, f.lastSpin)
+  state.playtime = Math.max(0, num(d.playtime, 0))
+  // A save from before the counter existed counts the guns it still has.
+  state.forges = Math.max(0, Math.floor(num(d.forges, state.forged.length)))
   state.stage = Math.max(1, Math.floor(num(d.stage, f.stage)))
   state.tutorial = Math.min(TUTORIAL_DONE, Math.max(0, Math.floor(num(d.tutorial, f.tutorial))))
   state.items = numMap(d.items)
@@ -197,6 +227,8 @@ export function hydrate(doc) {
   state.spinDeal = Math.floor(num(d.spinDeal, -1))
   const al = d.adventLocal && typeof d.adventLocal === 'object' ? d.adventLocal : {}
   state.adventLocal = { year: Math.floor(num(al.year, 0)), opened: intList(al.opened), gifts: intList(al.gifts) }
+  const q = d.quests && typeof d.quests === 'object' ? d.quests : {}
+  state.quests = { d: str(q.d), dn: numMap(q.dn), dc: intList(q.dc), w: str(q.w), wn: numMap(q.wn), ws: Math.max(0, Math.floor(num(q.ws, 0))) }
   changed()
   for (const fn of hydrateListeners) fn(d)
 }
@@ -310,6 +342,20 @@ export function tutorialReached(n) {
   state.tutorial = next
   changed()
   return true
+}
+
+// Counters only the leaderboards follow: no change event for these.
+export const addPlaytime = (s) => (state.playtime += s)
+export const countForge = () => {
+  state.forges++
+  track('forge')
+}
+
+// Things that happened, for counters that follow them (meta/quests.js): track('kill'), track('forge')...
+const trackers = new Set()
+export const onTrack = (fn) => trackers.add(fn)
+export function track(kind, n = 1) {
+  for (const fn of trackers) fn(kind, n)
 }
 
 export function set(key, value) {

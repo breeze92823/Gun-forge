@@ -13,6 +13,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import {
   Color,
   FrontSide,
+  Matrix4,
   MeshStandardMaterial,
   NearestFilter,
   NearestMipmapLinearFilter,
@@ -161,22 +162,21 @@ async function applyPart(root, slot, id) {
   target.geometry = geometry
 }
 
-async function applyItem(root, slot, id) {
-  const anchor = root.nodes[slot.attach]
-  if (!anchor) return
+// A worn item's textured mesh, or null when it can't be loaded.
+async function loadItem(slot, id) {
   const item = await describeItem(id)
   const fallback = slot.type ? itemUrls(slot, id) : {}
   const urls = {
     mesh: assetUrl(item?.assetPaths?.mesh) || fallback.mesh,
     texture: assetUrl(item?.assetPaths?.texture) || fallback.texture,
   }
-  if (!urls.mesh) return
+  if (!urls.mesh) return null
   let object
   try {
     object = await objLoader.loadAsync(urls.mesh)
   } catch (err) {
     console.warn('[avatarLoader] accessory failed to load', urls.mesh, err)
-    return
+    return null
   }
   let texture = null
   try {
@@ -192,11 +192,36 @@ async function applyItem(root, slot, id) {
       texture ? { map: texture, ...MATERIAL_PBR.PLAYER } : { color: '#cccccc', ...MATERIAL_PBR.PLAYER },
     )
   })
+  return object
+}
+
+async function applyItem(root, slot, id) {
+  const anchor = root.nodes[slot.attach]
+  if (!anchor) return
+  const object = await loadItem(slot, id)
+  if (!object) return
   // Hats are authored for the portal rig, whose renderer parents them to the
   // head bone lifted 0.8 up; at the bone origin they sink into the head.
+  if (slot.origin) {
+    wearAtRest(root, slot.attach, slot.origin, object, false)
+    if (slot.mirror) wearAtRest(root, slot.mirror, slot.origin, object.clone(), true)
+    return
+  }
   if (slot.at) object.position.set(...slot.at)
   else if (slot.key === 'hatId') object.position.set(0, HAT_LIFT, 0)
   anchor.add(object)
+}
+
+// Parents an accessory authored in the body's rest pose: restInverse(bone) x [mirror] x translate(origin).
+function wearAtRest(root, boneName, origin, object, mirrored) {
+  const bone = root.nodes[boneName]
+  const rest = root.restInverse?.[boneName]
+  if (!bone || !rest) return
+  const local = rest.clone()
+  if (mirrored) local.multiply(new Matrix4().makeScale(-1, 1, 1))
+  local.multiply(new Matrix4().makeTranslation(...origin))
+  local.decompose(object.position, object.quaternion, object.scale)
+  bone.add(object)
 }
 
 // A hat can insist on a head ('-1' = the stock one) because it is modelled
@@ -233,6 +258,55 @@ export async function attachEquippedAccessories(root, equipped, { signal, skinTe
   } catch (err) {
     console.warn('[avatarLoader] equipping avatar failed', err)
   }
+}
+
+// Where hats and back items sit in model space (the docs' origins; they hang on Neck1 / Spine2).
+const MODEL_ORIGIN = { hatId: [0, 5.6, 0], hairId: [0, 5.6, 0], maskId: [0, 5.6, 0], backId: [0, 4.2, 0] }
+const translate = (v) => new Matrix4().makeTranslation(...v)
+
+// Boxity's per-bone size hint: a number, [x, y, z] or { x, y, z }.
+function anchorScale(character, bone) {
+  const a = character.rig?.anchors?.[bone]
+  const v = typeof a === 'number' ? [a, a, a] : Array.isArray(a) ? a : a ? [a.x, a.y, a.z] : []
+  return new Matrix4().makeScale(...[0, 1, 2].map((i) => (Number.isFinite(v[i]) && v[i] > 0 ? v[i] : 1)))
+}
+
+// The worn items on a player's uploaded character (no skin or body parts there). Head and torso
+// items are fitted to its head / torso box (`fitFor(bone)`: Boxity's 16 numbers, or null); hand and
+// shoe items, and everything on older characters, are scaled by its anchors on player.glb's rest
+// pose (`base`).
+export async function attachCharacterAccessories(root, base, character, equipped, fitFor) {
+  const slots = AVATAR_SLOTS.filter((slot) => slot.kind === 'item' && isEquipped(equipped?.[slot.key]))
+  await Promise.all(
+    slots.map(async (slot) => {
+      try {
+        const object = await loadItem(slot, equipped[slot.key])
+        if (!object) return
+        const origin = slot.origin ?? MODEL_ORIGIN[slot.key]
+        const wear = (boneName, item, mirrored) => {
+          const bone = root.nodes[boneName]
+          if (!bone) return
+          const fit = slot.mirror ? null : fitFor(boneName)
+          let local
+          if (fit) local = new Matrix4().fromArray(fit)
+          else {
+            const rest = base.restInverse?.[boneName]
+            if (!rest) return
+            local = anchorScale(character, boneName).multiply(rest)
+            if (mirrored) local.multiply(new Matrix4().makeScale(-1, 1, 1))
+          }
+          local.multiply(translate(origin)).decompose(item.position, item.quaternion, item.scale)
+          bone.add(item)
+        }
+        // The pair's copy is taken before the first one is placed.
+        const other = slot.mirror ? object.clone() : null
+        wear(slot.attach, object, false)
+        if (other) wear(slot.mirror, other, true)
+      } catch (err) {
+        console.warn('[avatarLoader] item on custom character failed', slot.key, err)
+      }
+    }),
+  )
 }
 
 function prop(proportions, key) {

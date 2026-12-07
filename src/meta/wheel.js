@@ -1,5 +1,5 @@
 import { ITEMS, ORES, WHEEL } from '../config.js'
-import { addCash, set, spend, state } from '../state.js'
+import { addCash, set, spend, state, track } from '../state.js'
 import { formatNum, registerWindow, toast } from '../hud/hud.js'
 import * as hubSfx from '../audio/sfx.js'
 import * as shopSfx from '../shop/sfx.js'
@@ -10,6 +10,7 @@ import { oreIcon } from '../forge/backpack.js'
 import { bigBanner, cashIcon, el, tap } from '../shop/ui.js'
 import { bestOre, grant, info } from './rewards.js'
 import { ICON, potionIcon } from './icons.js'
+import { canReward, watchAd } from '../platform/ads.js'
 
 // The Lucky Wheel. The server owns the spins (free ones accrue every 15 min up to 5), rolls every
 // spin (WHEEL.wedges ids, same weights as the backend) and keeps the pity counter: the exclusive
@@ -143,6 +144,24 @@ function buy(opt) {
   refresh?.()
 }
 
+// A rewarded ad for one spin. Stored accounts get it from the server (it checks the ad's token and
+// answers `spins`); everyone else on this browser.
+async function adSpin(button) {
+  if (mode() === 'loading') return toast('Connecting...', 'bad')
+  button.disabled = true
+  const server = mode() === 'server'
+  if (await watchAd('spin', 'free-spin')) {
+    if (!server) {
+      const s = accrue(localLoad())
+      s.spins++
+      localSave(s)
+    }
+    toast('+1 Spin!', 'good')
+  } else toast('No ad right now, try again later', 'bad')
+  button.disabled = false
+  refresh?.()
+}
+
 // --- Window ------------------------------------------------------------------------------------------------
 function wedgeArt(w) {
   const p = w.prize
@@ -200,6 +219,10 @@ function render(body) {
     fast = !fast
     render(body)
   })
+  if (canReward()) {
+    const ad = el('button', 'wh-buy wh-ad outline', '<b>📺 Watch Ad: +1 Spin</b>', wrap)
+    tap(ad, () => adSpin(ad))
+  }
   const next = el('div', 'wh-next outline', '', wrap)
   const tick = () => {
     if (!body.isConnected) return
@@ -263,6 +286,7 @@ function turn(body, wheel, w) {
     wheel.classList.remove('turning')
     wheel.style.transition = ''
     const text = grant(w.prize, 'wheel')
+    track('spin')
     const big = w.id === 'exclusive'
     shopSfx.claim(big)
     if (big) shopSfx.fanfare()

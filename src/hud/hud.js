@@ -1,6 +1,6 @@
 import './hud.css'
 import { Vector3 } from 'three'
-import { ECONOMY, HUB, ORES } from '../config.js'
+import { ECONOMY, HUB, ORES, WORKSHOP } from '../config.js'
 import { onKey } from '../input.js'
 import { bagSize, buyUpgrade, onChange, set, spend, state, upgradeCost, xpNeeded } from '../state.js'
 import { ICONS } from './icons.js'
@@ -53,7 +53,6 @@ const MENU = [
   { id: 'rebirth', label: 'Rebirth', key: 'B', c1: '#c07bff', c2: '#7a3fd6', badge: '%' },
   { id: 'daily', label: 'Daily', key: 'Z', c1: '#4fd96a', c2: '#1f8a3f', dot: true },
   { id: 'spin', label: 'Spin', key: 'T', c1: '#ffb33a', c2: '#e2721a', dot: true },
-  { id: 'clan', label: 'Clan', key: 'J', c1: '#ff6b6b', c2: '#b52030' },
   { id: 'advent', label: 'Advent', key: 'K', c1: '#5a8bff', c2: '#2a3fb0', dot: true },
 ]
 
@@ -134,13 +133,16 @@ export function installHud(options = {}) {
   camLabel = cam.querySelector('span')
   const quests = el('button', 'hud-sq', `${ICONS.quest}<span class="cnt outline">0/3</span>`, tr)
   tap(quests, () => openWindow('quests'))
-  const mute = el('button', 'hud-sq', isMuted() ? ICONS.muted : ICONS.sound, tr)
-  tap(mute, () => {
-    toggleMuted()
-    mute.innerHTML = isMuted() ? ICONS.muted : ICONS.sound
-  })
-  const gear = el('button', 'hud-sq', ICONS.gear, tr)
-  tap(gear, () => openWindow('settings'))
+  // Inside Boxity its own menu holds sound and graphics, so the game draws neither button.
+  if (!opts.platformMenu) {
+    const mute = el('button', 'hud-sq', isMuted() ? ICONS.muted : ICONS.sound, tr)
+    tap(mute, () => {
+      toggleMuted()
+      mute.innerHTML = isMuted() ? ICONS.muted : ICONS.sound
+    })
+    const gear = el('button', 'hud-sq', ICONS.gear, tr)
+    tap(gear, () => openWindow('settings'))
+  }
 
   toasts = el('div', 'hud-toasts', '', root)
   popLayer = el('div', '', '', root)
@@ -346,7 +348,11 @@ export const GUNS = [
 ]
 export function gunMultiplier(id) {
   // Forged guns ('f-...', forge/) carry their own multiplier.
-  if (typeof id === 'string' && id.startsWith('f-')) return state.forged?.find((g) => g.id === id)?.m ?? 1
+  // A Workshop level (u) adds WORKSHOP.per each.
+  if (typeof id === 'string' && id.startsWith('f-')) {
+    const g = state.forged?.find((x) => x.id === id)
+    return g ? g.m * (1 + WORKSHOP.per * (g.u ?? 0)) : 1
+  }
   return GUNS.find((g) => g.id === id)?.mult ?? 1
 }
 export function ownsGun(id) {
@@ -387,7 +393,7 @@ export function openWindow(id) {
   })
   openWin = back
   setDucked(true)
-  const titles = { shop: 'Shop', backpack: 'Backpack', index: 'Index', rebirth: 'Rebirth', daily: 'Daily Reward', spin: 'Spin', clan: 'Clan', advent: 'Advent Calendar', quests: 'Quests', settings: 'Settings' }
+  const titles = { shop: 'Shop', backpack: 'Backpack', index: 'Index', rebirth: 'Rebirth', daily: 'Daily Reward', spin: 'Spin',advent: 'Advent Calendar', quests: 'Quests', settings: 'Settings' }
   title.textContent = titles[id] ?? id
   const def = custom.get(id)
   if (def) {

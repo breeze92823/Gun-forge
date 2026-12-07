@@ -21,6 +21,10 @@ export function makeSign(width, height, px = 1024) {
     ctx.textBaseline = 'middle'
     ctx.lineJoin = 'round'
     for (const l of lines) {
+      if (l.bar != null || l.ring != null) {
+        shape(l)
+        continue
+      }
       const size = l.size * canvas.height
       ctx.font = `700 ${size}px Fredoka, "Arial Black", sans-serif`
       ctx.globalAlpha = l.alpha ?? 1
@@ -35,6 +39,46 @@ export function makeSign(width, height, px = 1024) {
     }
     ctx.globalAlpha = 1
     tex.needsUpdate = true
+  }
+  // A progress bar { bar: 0..1, y, w (fraction of the width), h (fraction of the height), color }
+  // or a ring { ring: 0..1, y, r (fraction of the height), color }, on a dark track.
+  function shape(l) {
+    const H = canvas.height
+    const k = Math.max(0, Math.min(1, l.bar ?? l.ring))
+    ctx.globalAlpha = l.alpha ?? 1
+    if (l.bar != null) {
+      const w = l.w * canvas.width
+      const h = l.h * H
+      const x = (canvas.width - w) / 2
+      const y = l.y * H - h / 2
+      ctx.fillStyle = 'rgba(10,12,30,0.75)'
+      ctx.beginPath()
+      ctx.roundRect(x - 6, y - 6, w + 12, h + 12, h / 2 + 6)
+      ctx.fill()
+      if (k > 0) {
+        ctx.fillStyle = l.color ?? '#7dff5a'
+        ctx.beginPath()
+        ctx.roundRect(x, y, Math.max(h, w * k), h, h / 2)
+        ctx.fill()
+      }
+    } else {
+      const r = l.r * H
+      const cx = canvas.width / 2
+      const cy = l.y * H
+      ctx.lineWidth = r * 0.28
+      ctx.strokeStyle = 'rgba(10,12,30,0.75)'
+      ctx.beginPath()
+      ctx.arc(cx, cy, r, 0, Math.PI * 2)
+      ctx.stroke()
+      if (k > 0) {
+        ctx.strokeStyle = l.color ?? '#c77dff'
+        ctx.lineCap = 'round'
+        ctx.beginPath()
+        ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * k)
+        ctx.stroke()
+        ctx.lineCap = 'butt'
+      }
+    }
   }
   fontReady.then(paint)
   return {

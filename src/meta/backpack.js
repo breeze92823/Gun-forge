@@ -38,7 +38,7 @@ const rarityOf = (id) => (isForgedId(id) ? state.forged.find((g) => g.id === id)
 
 // Every gun you own: forged / reward guns plus the starter, the free gun and shop guns.
 function allGuns() {
-  const list = state.forged.map((g) => ({ id: g.id, name: g.n, r: g.r, m: g.m, v: g.v, l: g.l, forged: true, at: 0 }))
+  const list = state.forged.map((g) => ({ id: g.id, name: g.u ? `${g.n} +${g.u}` : g.n, r: g.r, m: gunMultiplier(g.id), v: g.v, l: g.l, forged: true, at: 0 }))
   for (const g of GUNS) if (hasGun(g.id)) list.push({ id: g.id, name: g.name, r: g.id === 'starter' ? 0 : 2, m: g.mult, v: 0, l: true, forged: false })
   return list
 }
@@ -77,7 +77,7 @@ function renderLeft(left, body) {
         rerender()
       })
     } else el('div', 'bp2-slot locked', `${ICON.lock}<b class="outline">Rebirth ${REBIRTH.secondGun}</b>`, slots)
-  } else el('div', 'bp2-slot locked', `<b class="outline">Train gun</b><small class="outline">Trains with sqrt of its power</small>`, slots)
+  } else el('div', 'bp2-slot locked', `<b class="outline">Train gun</b><small class="outline">Strong guns train faster too</small>`, slots)
 
   const bottom = el('div', 'bp2-bottom', '', left)
   const pic = el('div', 'bp2-avatar', '', bottom)

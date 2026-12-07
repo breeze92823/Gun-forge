@@ -37,12 +37,13 @@ export function onStart(fn) {
 // --- Volume + mute (persisted) ---------------------------------------------------
 let volume = AUDIO.volume
 let muted = false
+let suppressed = false // an ad is playing over the game
 try {
   muted = localStorage.getItem(AUDIO.storageKey) === 'muted'
 } catch {
   // Storage blocked: unmuted.
 }
-const level = () => (muted ? 0 : volume * volume) // perceptual: the slider feels even
+const level = () => (muted || suppressed ? 0 : volume * volume) // perceptual: the slider feels even
 function applyLevel(t = 0.05) {
   if (A.master) A.master.gain.setTargetAtTime(level(), A.ctx.currentTime, t)
 }
@@ -51,6 +52,10 @@ export function setVolume(v) {
   applyLevel()
 }
 export const isMuted = () => muted
+export function setSuppressed(on) {
+  suppressed = !!on
+  applyLevel()
+}
 export function setMuted(on) {
   muted = !!on
   try {

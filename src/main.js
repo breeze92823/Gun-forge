@@ -1,5 +1,5 @@
 import { NeutralToneMapping, Clock, Group, PCFSoftShadowMap, PerspectiveCamera, Scene, SRGBColorSpace, WebGLRenderer } from 'three'
-import { CAMERA, graphicsPreset, RENDER } from './config.js'
+import { AUDIO, CAMERA, graphicsPreset, RENDER } from './config.js'
 import * as bloxity from './bloxity.js'
 import { install as installInput, onKey } from './input.js'
 import { installTouch } from './touch.js'
@@ -14,18 +14,24 @@ import { uTime } from './fx/shaders.js'
 import { initBursts, setParticleDensity, updateParticles } from './fx/particles.js'
 import { createPostFx } from './postfx.js'
 import { setNeonBloom } from './propkit.js'
-import { buildDefaultCharacter, loadBaseCharacter } from './avatar/character.js'
-import { applyProportions, attachEquippedAccessories } from './avatar/loader.js'
+import { buildDefaultCharacter } from './avatar/character.js'
+import { applyProportions } from './avatar/loader.js'
+import { installPlatform, updatePlatform } from './platform/index.js'
+import { adBreak } from './platform/ads.js'
+import { myEmote } from './platform/emotes.js'
+import { buildLook, headLift, outfitKey } from './platform/look.js'
 import { disposeAnimator, makeAnimator } from './avatar/animator.js'
-import { installAudio } from './audio/core.js'
+import { installAudio, setMuted, setVolume } from './audio/core.js'
 import { updateAmbience } from './audio/ambience.js'
 import * as sfx from './audio/sfx.js'
 import { installHud, updateHud } from './hud/hud.js'
 import { installInteract, updateInteract } from './hub/interact.js'
-import { attachGun, equipGun, installShooting, poseArm, updateShooting } from './hub/shooting.js'
-import { onChange, set, state } from './state.js'
+import { attachGun, equipGun, installShooting, poseArm, showGun, updateShooting } from './hub/shooting.js'
+import { addPlaytime, onChange, set, state } from './state.js'
 import { burst } from './fx/particles.js'
-import { initNet } from './net.js'
+import { initNet, onServer } from './net.js'
+import { installPresence, updatePresence } from './multiplayer/presence.js'
+import { installRemotes, updateRemotes } from './multiplayer/remotes.js'
 import { installGuide, updateGuide } from './guide.js'
 import { tutorialGuide } from './tutorial.js'
 import { createDungeon } from './dungeon/dungeon.js'
@@ -34,7 +40,7 @@ import { installShop } from './shop/index.js'
 import { installCoach, updateCoach } from './coach.js'
 import { installMeta, setGearAvatar, updateMeta } from './meta/index.js'
 import { trainGunId } from './meta/bonus.js'
-import { setCameraLabel, setObjective } from './hud/hud.js'
+import { setCameraLabel, setObjective, toast } from './hud/hud.js'
 
 // Boot order: Bloxity SDK -> renderer -> Rapier (async wasm) -> ground + sky + lighting,
 // player body -> avatar (async, swaps in when ready) -> loop. The SDK is optional at every step.
@@ -47,6 +53,7 @@ let quality = null
 function applySetting(key, value) {
   if (key === 'camera_sensitivity') setCameraSensitivity(value)
   else if (key === 'fullscreen') bloxity.requestFullscreen(value)
+  else if (key === 'master_volume') setVolume((AUDIO.volume * value) / 80) // 80 = the portal's default
   else if (key === 'graphics_quality' && renderer) {
     quality = value
     const next = graphicsPreset(value)
@@ -94,7 +101,10 @@ for (const key of Object.keys(bloxity.settings)) applySetting(key, bloxity.setti
 bloxity.loadingStep('Starting physics')
 await initPhysics()
 
+let dungeon = null
 // Progress: this browser's save now, the server's once it answers (net.js).
+installPresence({ inDungeon: () => !!dungeon?.active }) // before the first join
+onServer('replaced', () => toast('Your account is open in another tab: online features are off here', 'bad', 6))
 initNet()
 
 lighting = createLighting(scene, renderer, preset)
@@ -102,13 +112,15 @@ addClouds(scene)
 initBursts(scene)
 setParticleDensity(preset.particles)
 installAudio()
+const platformMenu = bloxity.isEmbedded()
+if (platformMenu) setMuted(false) // no mute button in there: the portal's volume rules
 const equip = (kind) => {
   if (state.equipped !== kind) set('equipped', kind)
   equipGun(kind)
   sfx.purchase()
 }
-let dungeon = null
 installHud({
+  platformMenu,
   onEquip: equipGun,
   onBack: () => dungeon?.leave('back'),
   onCam: () => toggleMode(),
@@ -125,6 +137,7 @@ installForge(scene, { onEquip: equipGun })
 installShop({ farmEnabled: () => !dungeon?.active && !forgeOpen() })
 installCoach()
 installGuide(scene)
+installRemotes(scene)
 dungeon = createDungeon(scene, { gate: hub.gate })
 const gateSpot = { x: hub.gate.x - 2.5, y: 0, z: hub.gate.z }
 // The avatar holds the Train gun in the hub and the Fight gun in the dungeon (meta/backpack.js
@@ -158,6 +171,7 @@ function setAvatar(next) {
   disposeAnimator(animator)
   avatar = next
   playerGroup.add(avatar)
+  playerGroup.userData.lift = headLift(avatar)
   attachGun(avatar) // before the animator: the arm is still at rest
   shownGun = state.equipped
   syncGun()
@@ -167,35 +181,38 @@ function setAvatar(next) {
 
 setAvatar(buildDefaultCharacter()) // visible immediately; replaced once the rig loads
 
+let disposeLook = () => {}
+let customCharacter = false
 async function loadAvatar() {
   // The SDK fires twice per change (optimistic + confirmed); only the newest load may land.
   const mine = ++generation
   try {
-    const group = await loadBaseCharacter()
-    if (mine !== generation) return
-    const equipped = bloxity.authState.user ? bloxity.getEquippedAvatar() : null
-    await attachEquippedAccessories(group, equipped, { skinTextureUrl: bloxity.getSkinTextureUrl() })
-    if (mine !== generation) return
-    applyProportions(group, bloxity.authState.user ? bloxity.getProportions() : null)
-    setAvatar(group)
+    // Guests wear their look too (they can customise before signing in).
+    const equipped = bloxity.getEquippedAvatar()
+    const look = await buildLook(equipped ? { equipped, proportions: bloxity.getProportions(), skin: bloxity.getSkinTextureUrl(), outfitKey: outfitKey() } : null)
+    if (mine !== generation) return look.dispose()
+    disposeLook()
+    disposeLook = look.dispose
+    customCharacter = look.custom
+    setAvatar(look.body)
   } finally {
     if (mine === generation) avatarReady = true
   }
 }
 
-let signedIn = null
+let who = null
 bloxity.subscribeAuth((s) => {
-  const now = !!s.user
-  if (now !== signedIn) {
-    signedIn = now
+  const now = s.user ? 'user' : s.ready ? 'guest' : 'unknown'
+  if (now !== who) {
+    who = now
     loadAvatar() // also runs once at start to swap in the real rig
   }
 })
 bloxity.onAvatarChanged(loadAvatar)
-bloxity.onProportionsChanged(() => applyProportions(avatar, bloxity.getProportions()))
+bloxity.onProportionsChanged(() => !customCharacter && applyProportions(avatar, bloxity.getProportions()))
 // Respawn inside the dungeon goes back to its entrance, not the hub.
 const respawnHere = () => (dungeon.active ? dungeon.respawnInside() : respawn())
-bloxity.onRespawnRequest(respawnHere)
+bloxity.onRespawnRequest(() => (dungeon.active ? dungeon.reset() : respawn()))
 
 // --- Modes + keys --------------------------------------------------------------
 onModeChanged((mode) => {
@@ -206,6 +223,7 @@ onKey('KeyV', toggleMode)
 onKey('KeyN', () => lighting.toggleDayNight())
 onKey('KeyR', respawnHere)
 installTouch({ mode: toggleMode, day: () => lighting.toggleDayNight(), respawn: respawnHere })
+installPlatform({ playerGroup })
 
 // --- Loop -------------------------------------------------------------------
 const clock = new Clock()
@@ -263,6 +281,7 @@ function watchPerformance(raw) {
 
 renderer.setAnimationLoop(() => {
   const raw = clock.getDelta()
+  if (adBreak.active) return // an ad covers the game: nothing moves
   watchPerformance(raw)
   const dt = Math.min(raw, 0.1) // clamp huge frames (tab switch, breakpoint)
   const elapsed = clock.elapsedTime
@@ -280,7 +299,11 @@ renderer.setAnimationLoop(() => {
     verticalVelocity: player.velocity.y,
     turn: 0,
   })
-  poseArm(dt, Math.hypot(player.velocity.x, player.velocity.z) > 1)
+  const moving = Math.hypot(player.velocity.x, player.velocity.z)
+  if (moving > 0.5 || !player.grounded) myEmote.stop()
+  const emoting = myEmote.update(avatar, dt)
+  showGun(!emoting)
+  if (!emoting) poseArm(dt, moving > 1)
 
   updateCamera(camera, dt)
   uTime.value = elapsed
@@ -298,6 +321,10 @@ renderer.setAnimationLoop(() => {
   updateCoach()
   syncGun()
   updateMeta(dt, elapsed)
+  updatePresence(dt)
+  updateRemotes(dt, p)
+  updatePlatform(dt, { inDungeon: dungeon.active })
+  if (!document.hidden) addPlaytime(dt)
   updateParticles(elapsed, renderer.domElement.height)
   updateInteract(camera)
   updateHud(camera, dt)

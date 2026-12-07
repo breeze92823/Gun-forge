@@ -1,6 +1,6 @@
 import { Group } from 'three'
 import { ITEMS, PETS } from '../config.js'
-import { onChange, set, spend, state } from '../state.js'
+import { onChange, set, spend, state, track } from '../state.js'
 import { formatNum, registerWindow, toast } from '../hud/hud.js'
 import { player } from '../player.js'
 import * as hubSfx from '../audio/sfx.js'
@@ -44,6 +44,7 @@ export function hatch(eggId) {
     set('pets', state.pets.map((p) => (p.id === last.id ? { ...p, e: true } : p)))
   }
   hatchShow(eggId, kind)
+  track('hatch')
   return kind
 }
 

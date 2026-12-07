@@ -1,10 +1,10 @@
-import { ARMOR, AURAS, DUNGEON, INDEX, ITEMS, PETS, REBIRTH } from '../config.js'
+import { ARMOR, AURAS, DUNGEON, ECONOMY, INDEX, ITEMS, PETS, REBIRTH } from '../config.js'
 import { boostValue, state } from '../state.js'
 import { GUNS, gunMultiplier, ownsGun } from '../hud/hud.js'
 
 // Every multiplier on the player's numbers, in one place:
 //   shot damage = base Damage x gun power x rebirth x potion x (1 + armor + aura + pets + Index)
-//   training gain per hit = lane power x rebirth pads x (1 + Training Boost) x sqrt(train gun power)
+//   training gain per hit = lane power x rebirth pads x (1 + Training Boost) x train gun power^ECONOMY.trainGunPow
 // The dungeon, the training lanes, the HUD and the windows all read from here.
 
 const ARMOR_BY = Object.fromEntries(ARMOR.map((a) => [a.id, a]))
@@ -41,9 +41,17 @@ export const equippedPets = () => state.pets.filter((p) => p.e && PET_BY[p.k])
 export const petSlots = () => PETS.slots + (state.rebirths >= PETS.slotsRebirth ? 1 : 0)
 export const petBonus = () => equippedPets().reduce((n, p) => n + PET_BY[p.k].bonus, 0)
 
-// Additive +Damage fraction from gear.
+// Enchant perks (meta/workshop.js) of the Fight gun: { dmg, crit, boss, cash, ore } fractions.
+export function perks(id = state.equipped) {
+  const out = { dmg: 0, crit: 0, boss: 0, cash: 0, ore: 0 }
+  if (!isForgedId(id)) return out
+  for (const p of state.forged.find((g) => g.id === id)?.e ?? []) if (p.k in out) out[p.k] += p.v
+  return out
+}
+
+// Additive +Damage fraction from gear (and the Fight gun's Enchant).
 export function gearDamage() {
-  return equippedArmor().reduce((n, a) => n + a.dmg, 0) + (equippedAura()?.dmg ?? 0) + petBonus() + indexBonus().dmg
+  return equippedArmor().reduce((n, a) => n + a.dmg, 0) + (equippedAura()?.dmg ?? 0) + petBonus() + indexBonus().dmg + perks().dmg
 }
 export const damageMult = () => rebirthDamage() * potion('damage') * (1 + gearDamage())
 
@@ -79,15 +87,17 @@ export function fightPower() {
 // Damage of one shot. mode 'fight' (dungeon) or 'train' (lanes); boss adds the Index's Boss Damage.
 export function shotDamage(mode = 'fight', boss = false) {
   const gun = mode === 'train' ? gunMultiplier(trainGunId()) : fightPower()
-  return state.damage * gun * damageMult() * (boss ? 1 + bossBonus() : 1)
+  return state.damage * gun * damageMult() * (boss ? 1 + bossBonus() + perks().boss : 1)
 }
 // The same for an arbitrary gun (cards: what this gun would hit for).
 export const shotWith = (id) => state.damage * gunMultiplier(id) * damageMult()
 export const dps = (id, interval = DUNGEON.gun.fireInterval) => shotWith(id) / interval
 
 // Base Damage one training hit adds on a lane of `power`.
-export const trainGain = (power, gunId = trainGunId()) => power * rebirthTrain() * (1 + boostValue('train')) * Math.sqrt(gunMultiplier(gunId))
+export const trainGain = (power, gunId = trainGunId()) => power * rebirthTrain() * (1 + boostValue('train')) * Math.pow(gunMultiplier(gunId), ECONOMY.trainGunPow)
 
 export const luckBonus = () => boostValue('luck') + indexBonus().luck + (equippedAura()?.luck ?? 0) + potion('luck')
-export const cashMult = () => potion('cash')
+export const cashMult = () => potion('cash') * (1 + perks().cash)
+export const critChance = () => Math.min(0.75, DUNGEON.crit.chance + perks().crit)
+export const extraOreChance = () => perks().ore
 export const maxHp = () => Math.round(DUNGEON.player.hp * (1 + equippedArmor().reduce((n, a) => n + a.hp, 0)))

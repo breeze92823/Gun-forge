@@ -13,7 +13,7 @@ import { player } from '../player.js'
 import { lanes, hitLane } from './training.js'
 import { gunMesh, GUN_GLOW } from './guns.js'
 import { burst } from '../fx/particles.js'
-import { addXp, boostValue, set, state } from '../state.js'
+import { addXp, boostValue, set, state, track } from '../state.js'
 import { popWorld, toast, formatNum } from '../hud/hud.js'
 import { shotDamage, trainGain, trainGunId } from '../meta/bonus.js'
 import * as sfx from '../audio/sfx.js'
@@ -49,6 +49,11 @@ export function attachGun(avatar) {
   equipGun(state.equipped)
 }
 
+// Put away while an emote has the arms.
+export function showGun(on) {
+  if (gun) gun.visible = on
+}
+
 export function equipGun(kind) {
   if (gun) {
     gun.removeFromParent()
@@ -69,18 +74,22 @@ export const kickAvatarGun = () => (recoil = 1)
 
 // After the animator has posed the rig: hold the gun arm straight out in front.
 export function poseArm(dt, moving) {
-  if (!arm || !armRest) return
-  aimQ.setFromAxisAngle(_x, -1.45 + (moving ? Math.sin(performance.now() / 120) * 0.04 : 0))
-  tmpQ.copy(aimQ).multiply(armRest)
-  arm.quaternion.slerp(tmpQ, 1 - Math.exp(-dt * 30))
   recoil = Math.max(0, recoil - dt * 10)
-  if (gun && hand && body) {
-    body.updateWorldMatrix(true, true)
-    hand.getWorldPosition(handPos)
-    body.worldToLocal(handPos)
-    gun.position.copy(handPos)
-    gun.position.y -= 0.15 / RIG_TO_M
-    gun.position.z -= recoil * 0.12 / RIG_TO_M
+  holdGun({ body, arm, hand, armRest, gun }, dt, moving, recoil)
+}
+// The same for any character (multiplayer/remotes.js): { body, arm, hand, armRest, gun }.
+export function holdGun(rig, dt, moving, kick = 0) {
+  if (!rig.arm || !rig.armRest) return
+  aimQ.setFromAxisAngle(_x, -1.45 + (moving ? Math.sin(performance.now() / 120) * 0.04 : 0))
+  tmpQ.copy(aimQ).multiply(rig.armRest)
+  rig.arm.quaternion.slerp(tmpQ, 1 - Math.exp(-dt * 30))
+  if (rig.gun && rig.hand && rig.body) {
+    rig.body.updateWorldMatrix(true, true)
+    rig.hand.getWorldPosition(handPos)
+    rig.body.worldToLocal(handPos)
+    rig.gun.position.copy(handPos)
+    rig.gun.position.y -= 0.15 / RIG_TO_M
+    rig.gun.position.z -= (kick * 0.12) / RIG_TO_M
   }
 }
 const _x = new Vector3(1, 0, 0)
@@ -209,6 +218,7 @@ function impact(tr) {
   const gain = Math.floor(trainCarry)
   trainCarry -= gain
   training.hits++
+  track('train')
   if (gain > 0) {
     set('damage', state.damage + gain)
     // "+N" damage pops scattered around the dummy and the player, like sparks of power.

@@ -1,4 +1,4 @@
-import { AURAS, ECONOMY, HUB, OFFLINE, REBIRTH } from '../config.js'
+import { AURAS, DUNGEON, ECONOMY, HUB, OFFLINE, REBIRTH } from '../config.js'
 import { onChange, onHydrate, set, spend, state } from '../state.js'
 import { formatNum, registerWindow, toast, closeWindow } from '../hud/hud.js'
 import * as hubSfx from '../audio/sfx.js'
@@ -87,6 +87,7 @@ function render(body) {
   const extra = []
   if (r + 1 === REBIRTH.secondGun) extra.push('2nd weapon slot')
   for (const a of AURAS) if (a.need?.rebirths === r + 1) extra.push(`${a.name} Aura`)
+  DUNGEON.rebirthGates.forEach((g, i) => { if (g === r + 1) extra.push(`Stages ${i * 5 + 1}-${i * 5 + 5}`) })
   for (const l of HUB.limited) if (r + 1 === 5 && /Rebirth 5/.test(l.unlock)) extra.push(l.name)
   if (extra.length) el('div', 'rb-extra outline', `Unlocks: <b>${extra.join(' · ')}</b>`, body)
   el('div', 'rb-warn outline', 'Rebirth resets your Power and Level', body)

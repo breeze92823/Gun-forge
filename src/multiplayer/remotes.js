@@ -3,12 +3,13 @@
 // PRESENCE.range are drawn. Everything in the roster came from another client, so ids are looked up
 // in this game's own catalogs and avatar links are limited to Bloxity.
 import { Group } from 'three'
-import { AURAS, DEV_MODE, PLAYER_DIMS, PRESENCE, RIG_HEIGHT, TITLES } from '../config.js'
+import { AURAS, COARSE_POINTER, DEV_MODE, PLAYER_DIMS, PRESENCE, RIG_HEIGHT, TITLES } from '../config.js'
 import { net } from '../net.js'
 import { label } from '../propkit.js'
 import { removeEmitter } from '../fx/particles.js'
-import { buildDefaultCharacter, loadBaseCharacter } from '../avatar/character.js'
-import { applyProportions, attachEquippedAccessories } from '../avatar/loader.js'
+import { buildDefaultCharacter } from '../avatar/character.js'
+import { buildLook, headLift } from '../platform/look.js'
+import { makeEmotePlayer } from '../platform/emotes.js'
 import { disposeAnimator, makeAnimator } from '../avatar/animator.js'
 import { gunMesh } from '../hub/guns.js'
 import { holdGun } from '../hub/shooting.js'
@@ -17,7 +18,7 @@ import { auraEmitter, wearChest, wearHelmet } from '../meta/gear.js'
 import { PET, petMesh } from '../meta/models.js'
 
 const RIG_TO_M = PLAYER_DIMS.height / RIG_HEIGHT
-const SLOT_ID = /^[A-Za-z0-9-]{1,40}$/
+const SLOT_ID = /^[A-Za-z0-9_-]{1,40}$/
 
 let root = null
 const remotes = new Map() // sessionId -> remote
@@ -50,7 +51,8 @@ function parseLook(json) {
       const url = new URL(raw.skin)
       if (url.protocol === 'https:' && (url.hostname === 'bloxity.io' || url.hostname.endsWith('.bloxity.io'))) skin = url.href
     }
-    return { equipped, proportions: raw.proportions, skin }
+    const outfitKey = typeof raw.outfitKey === 'string' && /^[A-Za-z0-9_.-]{1,600}$/.test(raw.outfitKey) ? raw.outfitKey : ''
+    return { equipped, proportions: raw.proportions, skin, outfitKey }
   } catch {
     return null
   }
@@ -58,7 +60,7 @@ function parseLook(json) {
 
 function heldGun(look) {
   const scale = 1 / RIG_TO_M
-  if (!look.startsWith('f:')) return gunMesh(SLOT_ID.test(look) && !look.startsWith('f-') ? look : 'starter', scale)
+  if (!look.startsWith('f:')) return gunMesh(SLOT_ID.test(look) && !look.startsWith('_') && !look.startsWith('f-') ? look : 'starter', scale)
   const [, t, r, o, s] = look.split(':')
   return forgedMesh({ t, r: Math.max(0, Math.min(6, Math.floor(Number(r)) || 0)), o, s: Number(s) || 1 }, scale)
 }
@@ -67,13 +69,11 @@ function heldGun(look) {
 async function loadCharacter(r, json) {
   r.avatarJson = json
   const mine = ++r.generation
-  const body = await loadBaseCharacter()
-  const look = json && !DEV_MODE ? parseLook(json) : null
-  if (look) {
-    await attachEquippedAccessories(body, look.equipped, { skinTextureUrl: look.skin })
-    applyProportions(body, look.proportions)
-  }
-  if (!r.gone && mine === r.generation) setBody(r, body)
+  const look = await buildLook(json && !DEV_MODE ? parseLook(json) : null)
+  if (r.gone || mine !== r.generation) return look.dispose()
+  r.disposeLook?.()
+  r.disposeLook = look.dispose
+  setBody(r, look.body)
 }
 
 function setBody(r, body) {
@@ -122,8 +122,7 @@ function decorate(r, p) {
   if (r.name !== p.username) {
     r.name = p.username
     disposeLabel(r.nameTag)
-    r.nameTag = label(p.username.slice(0, 20) || 'Player', 0.46, { color: '#ffffff', outline: '#10142b' })
-    r.nameTag.position.set(0, 2.95, 0)
+    r.nameTag = label(p.username.slice(0, 20) || 'Player', 0.62, { color: '#ffffff', outline: '#10142b' })
     r.group.add(r.nameTag)
   }
   if (r.title !== p.title) {
@@ -132,11 +131,14 @@ function decorate(r, p) {
     r.titleTag = null
     const t = TITLES.find((x) => x.id === p.title)
     if (t && t.id !== 'rookie') {
-      r.titleTag = label(t.name, 0.42, { color: t.color, outline: '#10142b' })
-      r.titleTag.position.set(0, 2.5, 0)
+      r.titleTag = label(t.name, 0.5, { color: t.color, outline: '#10142b' })
       r.group.add(r.titleTag)
     }
   }
+  const lift = headLift(r.body) // an uploaded character can be taller
+  r.group.userData.lift = lift
+  r.nameTag.position.y = (r.titleTag ? 2.6 : 2.25) + lift // just over the head, above a title
+  if (r.titleTag) r.titleTag.position.y = 2.2 + lift
   if (r.aura !== p.aura) {
     r.aura = p.aura
     if (r.auraFx) removeEmitter(r.auraFx)
@@ -169,7 +171,7 @@ function create(p) {
   const turner = new Group() // heading: the character and pets
   group.add(turner)
   root.add(group)
-  const r = { group, turner, body: null, rig: { gun: null }, worn: {}, pets: [], generation: 0, avatarJson: null, animator: null, phase: Math.random() * 6 }
+  const r = { group, turner, body: null, rig: { gun: null }, worn: {}, pets: [], generation: 0, avatarJson: null, animator: null, phase: Math.random() * 6, uid: '', emote: makeEmotePlayer(), emoteKey: '' }
   place(r, p)
   setBody(r, buildDefaultCharacter()) // visible at once; the real rig swaps in
   loadCharacter(r, p.avatar)
@@ -179,6 +181,7 @@ function create(p) {
 function remove(id) {
   const r = remotes.get(id)
   r.gone = true
+  r.disposeLook?.()
   disposeAnimator(r.animator)
   disposeTree(r.rig.gun)
   disposeTree(r.helm)
@@ -204,14 +207,29 @@ function update(r, p, dt) {
   at.z += (p.z - at.z) * k
   const turn = Math.atan2(Math.sin(p.yaw - r.turner.rotation.y), Math.cos(p.yaw - r.turner.rotation.y))
   r.turner.rotation.y += turn * k
+  r.uid = p.uid
   decorate(r, p)
   dress(r, p)
   const vy = dt > 0 ? rise / dt : 0
   r.animator?.update(dt, { grounded: Math.abs(vy) < 5, speed: p.speed, verticalVelocity: vy, turn: 0 })
-  holdGun(r.rig, dt, p.speed > 1)
+  if (r.emoteKey !== p.emote) {
+    r.emoteKey = p.emote
+    if (p.emote) r.emote.play(p.emote.split(':')[0])
+    else r.emote.stop()
+  }
+  if (p.speed > 0.5) r.emote.stop()
+  const emoting = r.emote.update(r.body, dt)
+  if (r.rig.gun) r.rig.gun.visible = !emoting
+  if (!emoting) holdGun(r.rig, dt, p.speed > 1)
   r.phase += dt * (p.speed > 1 ? 12 : 3)
   const hop = p.speed > 1 ? Math.abs(Math.sin(r.phase)) * 0.35 : Math.sin(r.phase) * 0.05 + 0.05
   for (const pet of r.pets) pet.position.y = hop
+}
+
+// A drawn player's root object by Boxity account id (for chat bubbles), or null.
+export function remoteRoot(uid) {
+  for (const r of remotes.values()) if (uid && r.uid === uid && r.group.visible) return r.group
+  return null
 }
 
 export function installRemotes(scene) {
@@ -227,7 +245,7 @@ export function updateRemotes(dt, me) {
   players?.forEach((p, id) => {
     if (id === net.room.sessionId) return
     let r = remotes.get(id)
-    if (p.area !== 'hub' || Math.hypot(p.x - me.x, p.z - me.z) >= PRESENCE.range) {
+    if (p.area !== 'hub' || Math.hypot(p.x - me.x, p.z - me.z) >= (COARSE_POINTER ? PRESENCE.rangeTouch : PRESENCE.range)) {
       if (r) r.group.visible = false
       return
     }

@@ -151,6 +151,15 @@ const fragment = /* glsl */ `
 //   swirl (rad/s around center), center [x,y,z], sway (m), additive (default true),
 //   sprite: 'dot' | 'sparkle' | 'flake' | 'puff', seed, parent (default scene)
 // }
+// Takes an emitter from createEmitter() out of the scene for good.
+export function removeEmitter(points) {
+  const i = emitters.findIndex((e) => e.points === points)
+  if (i >= 0) emitters.splice(i, 1)
+  points.removeFromParent()
+  points.geometry.dispose()
+  points.material.dispose()
+}
+
 export function createEmitter(scene, opts) {
   const rand = mulberry32(opts.seed ?? 1)
   const n = opts.count

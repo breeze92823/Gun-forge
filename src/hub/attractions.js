@@ -18,6 +18,7 @@ import { block, brick, coloredParts, cyl, smooth } from './bricks.js'
 import { beamMaterial, portalMaterial, ringMaterial } from '../fx/shaders.js'
 import { burst, createEmitter } from '../fx/particles.js'
 import { addSpot } from './interact.js'
+import { onServer } from '../net.js'
 import { addCash, onChange, set, state } from '../state.js'
 import { formatNum, openWindow, toast } from '../hud/hud.js'
 import { addLoop } from '../audio/ambience.js'
@@ -25,6 +26,7 @@ import * as sfx from '../audio/sfx.js'
 import { TERRACE } from './ground.js'
 import { RAPIER, addFixed } from '../physics.js'
 import { mulberry32 } from '../textures.js'
+import { questStatus } from '../meta/quests.js'
 
 // Everything else in the hub. Each builder adds its static bricks to `root` (baked)
 // and returns an update function if it animates.
@@ -130,45 +132,52 @@ function raidsBooth(scene, root) {
 }
 
 // --- Leaderboards -----------------------------------------------------------------------
-const NAMES = ['BlazeRunner', 'PixelKnight', 'NovaStrike', 'IronFlick', 'ToastyBoi', 'FrostByte', 'LunaLoot', 'CrispyNoob', 'ZapZilla', 'MochiMage', 'RocketRay', 'SirSnipes']
+// The server's top players per saved stat (backend leaderboard.ts) and your own place on each.
+const BOARDS = [
+  { title: 'POWER', col: '#ff6a2a', key: 'damage', fmt: (n) => formatNum(n) },
+  { title: 'FORGED', col: '#ffd21f', key: 'forges', fmt: (n) => formatNum(n) },
+  { title: 'PLAYTIME', col: '#5aa8ff', key: 'playtime', fmt: (n) => `${(n / 3600).toFixed(1)}h` },
+  { title: 'CASH', col: '#3fcf4a', key: 'cash', fmt: (n) => formatNum(n) },
+]
+let ranking = null // the last `leaderboard` message: { boards, ranks }
+let boardsDirty = true
+onServer('leaderboard', (m) => {
+  ranking = m
+  boardsDirty = true
+})
+
 function leaderboards(scene, root) {
-  const boards = [
-    { title: 'POWER', col: '#ff6a2a', key: 'damage', fmt: (n) => formatNum(n) },
-    { title: 'FORGED', col: '#ffd21f', key: null, fmt: (n) => formatNum(n) },
-    { title: 'PLAYTIME', col: '#5aa8ff', key: 'time', fmt: (n) => `${(n / 3600).toFixed(1)}h` },
-    { title: 'CASH', col: '#3fcf4a', key: 'cash', fmt: (n) => formatNum(n) },
-  ]
   const z = 63
   // Blue/white stepped plinth.
   for (let i = 0; i < 3; i++) block(root, 56, 0.5, 4 - i, 30, i * 0.5, z + i * 0.6, i % 2 ? '#f4f8ff' : '#5aa8ff', { shadow: false })
   const draws = []
-  const rand = mulberry32(5)
-  boards.forEach((b, i) => {
+  BOARDS.forEach((b, i) => {
     const x = 9 + i * 14
     block(root, 11.6, 9.4, 0.8, x, 1.5, z + 0.6, '#1d2140')
     block(root, 12.2, 0.6, 1.2, x, 10.9, z + 0.6, b.col)
     block(root, 4, 1.2, 1.0, x, 11.4, z + 0.6, '#ffffff')
-    const rows = NAMES.slice().sort(() => rand() - 0.5).slice(0, 10).map((n, k) => [n, Math.round((10 - k) * (8000 + rand() * 4000) * (i + 1))])
     const { tex, draw } = canvasTex(512, 420, (ctx, w, h) => {
       ctx.fillStyle = '#141a3a'
       ctx.fillRect(0, 0, w, h)
       ctx.fillStyle = b.col
       ctx.fillRect(0, 0, w, 64)
       outlinedText(ctx, b.title, w / 2, 34, 44, '#fff', '#10142b', 'center')
-      outlinedText(ctx, 'TOP 100', w / 2, 80, 18, '#ffe680', '#10142b', 'center')
-      rows.forEach(([n, v], k) => {
+      outlinedText(ctx, 'TOP 10', w / 2, 80, 18, '#ffe680', '#10142b', 'center')
+      const rows = ranking?.boards?.[b.key] ?? []
+      if (!rows.length) outlinedText(ctx, ranking ? 'No scores yet' : 'Offline', w / 2, 220, 26, '#aab4e8', '#10142b', 'center')
+      rows.slice(0, 10).forEach((row, k) => {
         const y = 108 + k * 27
         ctx.fillStyle = k % 2 ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.1)'
         ctx.fillRect(12, y - 12, w - 24, 25)
         outlinedText(ctx, `${k + 1}`, 30, y, 19, k < 3 ? ['#ffd21f', '#d9dde8', '#e8945a'][k] : '#fff', '#10142b', 'center')
-        outlinedText(ctx, n, 56, y, 19, '#fff')
-        outlinedText(ctx, b.fmt(v), w - 24, y, 19, b.col, '#10142b', 'right')
+        outlinedText(ctx, String(row.name).slice(0, 20), 56, y, 19, '#fff')
+        outlinedText(ctx, b.fmt(row.value), w - 24, y, 19, b.col, '#10142b', 'right')
       })
       ctx.fillStyle = 'rgba(255,215,0,0.18)'
       ctx.fillRect(12, h - 34, w - 24, 26)
-      const mine = b.key === 'time' ? (performance.now() / 1000) : b.key ? state[b.key] : 0
-      outlinedText(ctx, 'YOU', 30, h - 21, 19, '#ffe680', '#10142b', 'center')
-      outlinedText(ctx, b.fmt(mine ?? 0), w - 24, h - 21, 19, '#ffe680', '#10142b', 'right')
+      const rank = ranking?.ranks?.[b.key]
+      outlinedText(ctx, rank ? `YOU  #${rank}` : 'YOU', 16, h - 21, 19, '#ffe680')
+      outlinedText(ctx, b.fmt(state[b.key] ?? 0), w - 24, h - 21, 19, '#ffe680', '#10142b', 'right')
     })
     panel(scene, tex, 10.6, 8.7, x, 6.2, z + 0.15, Math.PI, 0.45)
     draws.push(draw)
@@ -178,13 +187,12 @@ function leaderboards(scene, root) {
   })
   solidBox(28, 6, 1, 30, 6, z + 0.6)
   let tAcc = 0
-  let dirty = true
-  onChange(() => (dirty = true))
+  onChange(() => (boardsDirty = true))
   return (dt) => {
     tAcc -= dt
-    if (tAcc > 0 || !dirty) return
+    if (tAcc > 0 || !boardsDirty) return
     tAcc = 2
-    dirty = false
+    boardsDirty = false
     for (const d of draws) d()
   }
 }
@@ -445,7 +453,13 @@ function boards(scene, root) {
     scene.add(claim)
     solidBox(3.6, 3, 0.4, x, 3, z)
     addSpot({ x, z: z + 2.8, radius: 3, height: 3, text: 'Quests', action: () => openWindow('quests') })
+    // The "!" and "Claim!" show only while a quest reward is waiting (meta/quests.js).
+    let check = 0
     updates.push((dt, t) => {
+      if ((check -= dt) <= 0) {
+        check = 0.5
+        mark.visible = claim.visible = questStatus().claim > 0
+      }
       mark.position.y = 10.5 + Math.abs(Math.sin(t * 2.6)) * 0.7
       mark.rotation.y = Math.sin(t * 1.3) * 0.4
     })

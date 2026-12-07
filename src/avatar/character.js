@@ -120,12 +120,52 @@ export function buildDefaultCharacter() {
   dress(bones)
 
   root.animations = []
-  root.nodes = {}
-  root.traverse((o) => {
-    if (o.name) root.nodes[o.name] = o
-  })
+  nameNodes(root)
   root.scale.setScalar(PLAYER_DIMS.height / RIG_HEIGHT)
   return root
+}
+
+// `nodes` (name -> node) and `bind` (name -> rest rotation, for emotes), taken before anything poses it.
+// `restInverse` (name -> model space to bone space) places accessories authored in the rest pose.
+function nameNodes(root) {
+  root.nodes = {}
+  root.bind = {}
+  root.restInverse = {}
+  root.updateMatrixWorld(true)
+  const model = root.matrixWorld.clone().invert()
+  root.traverse((o) => {
+    if (!o.name) return
+    root.nodes[o.name] = o
+    root.bind[o.name] = o.quaternion.clone()
+    root.restInverse[o.name] = model.clone().multiply(o.matrixWorld).invert()
+  })
+}
+
+function shapeRig(gltf) {
+  const root = cloneSkeleton(gltf.scene)
+  root.name = 'character'
+  root.traverse((o) => {
+    if (o.isMesh || o.isSkinnedMesh) {
+      o.castShadow = true
+      o.frustumCulled = false
+    }
+  })
+  root.animations = gltf.animations || []
+  nameNodes(root)
+  root.scale.setScalar(PLAYER_DIMS.height / RIG_HEIGHT)
+  return root
+}
+
+// A player's uploaded Boxity character: same bone names and units as player.glb. Loaded once per URL.
+const uploaded = new Map()
+export async function loadCharacterGlb(url) {
+  let request = uploaded.get(url)
+  if (!request) {
+    request = new GLTFLoader().loadAsync(url)
+    uploaded.set(url, request)
+    request.catch(() => uploaded.delete(url))
+  }
+  return shapeRig(await request)
 }
 
 // The shared Bloxity default character, bundled in public/avatars/player.glb
@@ -136,21 +176,7 @@ export async function loadBaseCharacter() {
   try {
     basePromise ||= new GLTFLoader().loadAsync(`${import.meta.env.BASE_URL}avatars/player.glb`)
     const gltf = await basePromise
-    const root = cloneSkeleton(gltf.scene)
-    root.name = 'character'
-    root.traverse((o) => {
-      if (o.isMesh || o.isSkinnedMesh) {
-        o.castShadow = true
-        o.frustumCulled = false
-      }
-    })
-    root.animations = gltf.animations || []
-    root.nodes = {}
-    root.traverse((o) => {
-      if (o.name) root.nodes[o.name] = o
-    })
-    root.scale.setScalar(PLAYER_DIMS.height / RIG_HEIGHT)
-    return root
+    return shapeRig(gltf)
   } catch (err) {
     basePromise = null
     console.warn('[defaultCharacter] player.glb failed to load, using procedural character', err)

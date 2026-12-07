@@ -6,7 +6,9 @@ import { net, sendServer, setJoinExtras } from '../net.js'
 import { player } from '../player.js'
 import { state } from '../state.js'
 import { trainGunId } from '../meta/bonus.js'
-import { authState, getEquippedAvatar, getProportions, getSkinTextureUrl, onAvatarChanged, onProportionsChanged, subscribeAuth } from '../bloxity.js'
+import { emoteWire } from '../platform/emotes.js'
+import { outfitKey } from '../platform/look.js'
+import { getEquippedAvatar, getProportions, getSkinTextureUrl, onAvatarChanged, onProportionsChanged, subscribeAuth } from '../bloxity.js'
 
 const AVATAR_MAX = 3000 // the backend's AVATAR_MAX_LEN
 
@@ -35,13 +37,13 @@ const loadout = () => ({
   helmet: state.showHelmet ? state.helmet : '',
   chest: state.showChest ? state.chest : '',
   pets: state.pets.filter((p) => p.e).map((p) => p.k),
+  emote: emoteWire(),
 })
 
 function avatarJson() {
-  if (!authState.user) return ''
   const equipped = getEquippedAvatar()
   if (!equipped) return ''
-  const json = JSON.stringify({ equipped, proportions: getProportions(), skin: getSkinTextureUrl() })
+  const json = JSON.stringify({ equipped, proportions: getProportions(), skin: getSkinTextureUrl(), outfitKey: outfitKey() })
   return json.length <= AVATAR_MAX ? json : ''
 }
 

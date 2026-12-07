@@ -1,4 +1,5 @@
-// Colyseus link to ../Gun-forge-backend (room "world"): progress saving.
+// Colyseus link to ../Gun-forge-backend (room "world"): progress saving, server-run rewards,
+// leaderboards, and the room the hub's other players come from (multiplayer/).
 // On join the server answers `progress` (the saved doc -> state.hydrate), `noProgress`
 // ({ persist }: a new account is stored from now on; a guest or a server without a database is
 // not) or `serverError` (the save could not be read: never overwrite it). From then on
@@ -11,12 +12,19 @@
 import { Client } from '@colyseus/sdk'
 import { DEV_MODE, NET, SERVER_URL } from './config.js'
 import { fromLegacy, hydrate, onChange, snapshot } from './state.js'
-import { authState, canResolveServer, getPfp, resolveServerEndpoint, subscribeAuth, updateRoom } from './bloxity.js'
+import { authState, canResolveServer, getToken, launchRoomId, locateRoom, resolveServerEndpoint, subscribeAuth, updateRoom } from './bloxity.js'
 
 export const net = { room: null, connected: false, hydrated: false, persist: false }
 
-// Other modules talk to the server through these (shop/daily.js): onServer(type, fn) hears a
-// server message, sendServer(type, payload) sends one (false when not connected).
+// Other modules talk to the server through these (shop/daily.js, meta/, the leaderboard boards):
+// onServer(type, fn) hears a server message, sendServer(type, payload) sends one (false when not
+// connected). Every type in SERVER_EVENTS is forwarded.
+const SERVER_EVENTS = ['daily', 'dailyResult', 'skipDailyResult', 'spins', 'spinResult', 'buySpinsResult', 'advent', 'adventResult', 'leaderboard', 'adRewardResult']
+// Extra join options (multiplayer/presence.js: pose, loadout, avatar): the others see a newcomer at once.
+let joinExtras = () => ({})
+export function setJoinExtras(fn) {
+  joinExtras = fn
+}
 const handlers = new Map()
 export function onServer(type, fn) {
   if (!handlers.has(type)) handlers.set(type, new Set())
@@ -141,7 +149,25 @@ function play(id) {
   if (playingId) saveNow() // the old identity keeps what it had
   playingId = id
   lastSaved = ''
-  hydrate(localLoad(id))
+  const saved = localLoad(id)
+  carryGuest = !saved && !isGuestId(id) && !DEV
+  hydrate(saved)
+}
+
+// A guest who signs in to an account with nothing saved keeps what they played (once: the guest
+// copy is used up, so it can never fill a second account).
+let carryGuest = false
+function takeGuestSave() {
+  if (!carryGuest) return
+  carryGuest = false
+  const saved = localLoad(GUEST)
+  if (!saved) return
+  hydrate(saved)
+  try {
+    localStorage.removeItem(localKey(GUEST))
+  } catch {
+    // Storage blocked: nothing was kept anyway.
+  }
 }
 
 // --- Connection -------------------------------------------------------------------
@@ -164,28 +190,50 @@ function attach(room) {
     net.persist = msg?.persist === true
     loadedFromServer = sentId
     lastSaved = ''
+    if (net.persist) takeGuestSave()
     saveNow() // a new account: its first save (the browser copy's progress comes along)
   })
   room.onMessage('serverError', () => {
     net.hydrated = false
     console.warn('[net] the server could not read the saved progress; server saving is off for this session')
   })
-  for (const type of ['spins', 'spinResult', 'buySpinsResult', 'advent', 'adventResult']) room.onMessage(type, (m) => emit(type, m))
-  room.onMessage('daily', (m) => emit('daily', m))
-  room.onMessage('dailyResult', (m) => emit('dailyResult', m))
-  room.onMessage('leaderboard', () => {})
-  room.onLeave(() => {
+  for (const type of SERVER_EVENTS) room.onMessage(type, (m) => emit(type, m))
+  room.onLeave((code) => {
     if (net.room !== room) return
     net.room = null
     net.connected = false
     net.hydrated = false
     updateRoom('')
+    // The same account joined somewhere else: rejoining would only throw that one out again.
+    if (code === NET.replacedCode) {
+      replaced = true
+      return emit('replaced')
+    }
     setTimeout(connect, NET.rejoin * 1000)
   })
 }
 let loadedFromServer = ''
+let replaced = false
+
+// ?roomId= (the game page's Open Rooms, friend invites): tried once, then normal matchmaking.
+let launch = launchRoomId()
+async function joinInvited(options) {
+  const id = launch
+  launch = ''
+  if (!id) return null
+  try {
+    if (SERVER_URL) return { room: await new Client(SERVER_URL).joinById(id.split('~').pop(), options), relay: '' }
+    const spot = await locateRoom(id)
+    return spot && { room: await new Client(spot.endpoint).joinById(spot.roomId, options), relay: spot.relayRoomId }
+  } catch (err) {
+    console.info('[net] that room is gone or full; matchmaking instead', err?.message ?? err)
+    return null
+  }
+}
 
 async function joinRoom(options) {
+  const invited = await joinInvited(options)
+  if (invited) return invited
   if (SERVER_URL) return { room: await new Client(SERVER_URL).joinOrCreate('world', options), relay: '' }
   const { endpoint, relayRoomId } = await resolveServerEndpoint(/^(guest|dev)-/.test(options.userId) ? undefined : options.userId)
   return { room: await new Client(endpoint).joinOrCreate('world', options), relay: relayRoomId }
@@ -194,12 +242,12 @@ async function joinRoom(options) {
 let connecting = false
 let retryIn = NET.retry
 async function connect() {
-  if (!hasServer() || connecting || net.connected) return
+  if (!hasServer() || connecting || net.connected || replaced) return
   connecting = true
   try {
     const id = identity()
     sentId = id.userId
-    const { room, relay } = await joinRoom({ ...id, pfp: getPfp() })
+    const { room, relay } = await joinRoom({ ...id, token: getToken(), ...joinExtras() })
     retryIn = NET.retry
     attach(room)
     updateRoom(relay ? `${relay}~${room.roomId}` : room.roomId)
@@ -221,7 +269,12 @@ export function initNet() {
   // replaces it once auth settles (browser copy) and again when the server answers.
   play(DEV || GUEST)
   onChange(saveSoon)
-  window.addEventListener('pagehide', saveNow)
+  window.addEventListener('pagehide', () => {
+    saveNow()
+    // Leave on purpose: otherwise the others see this player standing there until the server's
+    // reconnect window runs out.
+    net.room?.leave()
+  })
   document.addEventListener('visibilitychange', () => document.hidden && saveNow())
   if (!hasServer()) {
     if (!DEV) subscribeAuth((s) => s.ready && play(identity().userId))
@@ -235,9 +288,9 @@ export function initNet() {
       play(id.userId)
     }
     if (!net.connected) return void connect()
-    if (id.userId === sentId) return send('identify', { username: id.username, pfp: getPfp() })
+    if (id.userId === sentId) return send('identify', { username: id.username })
     net.hydrated = false
     sentId = id.userId
-    send('identify', { ...id, pfp: getPfp() })
+    send('identify', { ...id, token: getToken() })
   })
 }
